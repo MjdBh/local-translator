@@ -28,6 +28,12 @@ Fix and redo:
 ./book stage translate mybook --only 03 --force   # one chapter again
 ```
 
+Translate and edit show live bars: whole stage (with ETA and speed), current chapter, the step running now, and counters (model calls, cached, retries, fixes). From a second terminal:
+
+```sh
+./book status mybook --watch
+```
+
 Each stage skips chapters whose files are newer than their inputs. The translator caches each paragraph, so a stop (Ctrl-C) resumes where it left off.
 
 ## Rules for hand edits

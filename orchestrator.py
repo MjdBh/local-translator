@@ -53,7 +53,7 @@ def resolve(name):
 
 
 def run_stage(book, stage, st, **kw):
-    print(f"\n== [{STAGES.index(stage) + 1}/5] {stage} agent ==")
+    print(f"\n== [{STAGES.index(stage) + 1}/5] {stage} agent: {WHAT[stage]} ==")
     t = time.time()
     AGENTS[stage].run(book, **kw)
     st["done"][stage] = time.strftime("%Y-%m-%d %H:%M")
@@ -97,14 +97,49 @@ def cmd_run(book, a):
         print(f">> Then continue: ./book run {book.root.name}     (next: {nxt[0]})")
 
 
+WHAT = {
+    "extract": "PDF -> English chapters (no model)",
+    "glossary": "term list + style brief (gemma4)",
+    "translate": "English -> Persian draft (translategemma, gemma4 on retry)",
+    "edit": "compare, fix, glossary + typography (gemma4)",
+    "typeset": "Persian PDF (Chrome)",
+}
+
+
+def _live(book):
+    f = book.root / "progress.json"
+    if not f.exists():
+        return None
+    p = json.loads(f.read_text())
+    alive = not p["finished"] and time.time() - p["updated"] < 600
+    return p, alive
+
+
 def cmd_status(book):
+    from bookfa.progress import _bar, _dur
     st, meta = load_state(book), book.meta() if book.meta_file.exists() else {"chapters": []}
-    print(f"Book: {book.root}")
+    live = _live(book)
+    print(f"Book: {book.root}\n\nStages")
     for s in STAGES:
-        print(f"  {'✔' if s in st['done'] else '·'} {s:10} {st['done'].get(s, '')}")
+        mark, when = ("✔", st["done"][s]) if s in st["done"] else ("·", "")
+        if live and live[1] and live[0]["stage"] == s:
+            mark, when = "▶", "running"
+        print(f"  {mark} {s:10} {when:17} {WHAT[s]}")
+    if live:
+        p, alive = live
+        print(f"\nLast run: {p['stage']} ({'running' if alive else 'finished' if p['finished'] else 'stopped'}, "
+              f"updated {time.strftime('%H:%M:%S', time.localtime(p['updated']))})")
+        print(f"  {_bar(p['percent'] / 100)} {p['percent']}%  {p['done']:,}/{p['total']:,} {p['unit']}"
+              f"  ETA {_dur(p['eta_sec']) if alive else '--'}  ({p['per_min'] or 0:,.0f} {p['unit']}/min)")
+        print(f"  chapter {p['chapter']}  {p['chapter_done']}/{p['chapter_total']} paragraphs")
+        print(f"  now: {p['now']}")
+        print("  " + (" · ".join(f"{k} {v}" for k, v in p["counts"].items()) or "-"))
+    chs = live[0]["chapters"] if live else {}
+    print("\nChapters   (T = draft, E = edited)")
     for c in meta["chapters"]:
         flags = "".join(m for m, f in (("T", book.fa_draft(c)), ("E", book.fa_edited(c))) if f.exists())
-        print(f"   {c['id']} {'skip' if c.get('skip') else '    '} {flags:2} {c['title'][:60]}")
+        state = "skip" if c.get("skip") else chs.get(c["id"], "")
+        print(f"   {c['id']} {flags:2} {c['title'][:45]:45} {state}")
 
 
 def cmd_check():
@@ -134,7 +169,9 @@ def main():
             p.add_argument("--to", dest="to_stage", choices=STAGES)
         if name == "start":
             p.add_argument("--name", help="short book name")
-    sub.add_parser("status").add_argument("target")
+    sp = sub.add_parser("status")
+    sp.add_argument("target")
+    sp.add_argument("--watch", action="store_true", help="refresh every 3 s (Ctrl-C to stop)")
     sub.add_parser("check")
     a = ap.parse_args()
 
@@ -152,7 +189,17 @@ def main():
         book = resolve(a.target)
         run_stage(book, a.stage, load_state(book), force=a.force, only=a.only)
     elif a.cmd == "status":
-        cmd_status(resolve(a.target))
+        book = resolve(a.target)
+        while True:
+            if a.watch:
+                print("\033[2J\033[H", end="")
+            cmd_status(book)
+            if not a.watch:
+                break
+            try:
+                time.sleep(3)
+            except KeyboardInterrupt:
+                break
 
 
 if __name__ == "__main__":
