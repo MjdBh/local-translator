@@ -1,0 +1,34 @@
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULTS = {
+    "ollama_host": "http://127.0.0.1:11434",
+    "models": {
+        "translator": "translategemma:27b",  # first draft
+        "general": "gemma4:31b",             # glossary, editor, fallback translator
+    },
+    "translate_batch_chars": 1200,
+    "edit_window_paragraphs": 6,
+    "skip_titles": ["cover", "contents", "table of contents", "copyright", "index", "title page",
+                    "also by", "praise for"],
+    "page": {"width": "14.8cm", "height": "21cm", "margin": "1.8cm 1.6cm 2cm 1.6cm",
+             "font_size": "11.5pt", "line_height": "1.95"},
+    "chrome": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+}
+
+
+def _load():
+    cfg = json.loads(json.dumps(DEFAULTS))
+    f = ROOT / "config.json"
+    if f.exists():
+        user = json.loads(f.read_text())
+        for k, v in user.items():
+            if isinstance(v, dict) and isinstance(cfg.get(k), dict):
+                cfg[k].update(v)
+            else:
+                cfg[k] = v
+    return cfg
+
+
+CONFIG = _load()
