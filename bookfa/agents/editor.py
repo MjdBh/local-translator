@@ -1,4 +1,6 @@
 """Agent 4 - Editor: checks the Persian draft against the English, fixes it, enforces the glossary."""
+import re
+
 from ..book import glossary_lines, is_stale, read_paras, terms_in, write_paras
 from ..config import CONFIG
 from ..llm import ask_json
@@ -28,7 +30,8 @@ def _check(en_paras, fa_paras, glossary):
     problems = []
     for i, (en, fa) in enumerate(zip(en_paras, fa_paras), 1):
         for g in terms_in(en, glossary):
-            if normalize(g["fa"]) not in fa and g["fa"] not in fa:
+            core = re.split(r"\s*[(（]", g["fa"])[0].strip() or g["fa"]  # "REM (خواب سریع)" -> "REM"
+            if normalize(core) not in fa and core not in fa:
                 problems.append(f"¶{i}: glossary `{g['en']}` -> `{g['fa']}` not found")
         if latin_ratio(fa) > 0.3:
             problems.append(f"¶{i}: looks untranslated")

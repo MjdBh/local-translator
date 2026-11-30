@@ -39,7 +39,13 @@ Each stage skips chapters whose files are newer than their inputs. The translato
 
 ## Settings
 
-Create `config.json` to change models or page size, for example:
+The glossary agent counts terms over the whole book in Python first. It then sends only the term list to the model, `parallel` batches at a time (default 2), and saves `glossary.csv` after each batch. For real parallel model calls, let Ollama take them (then restart Ollama):
+
+```sh
+launchctl setenv OLLAMA_NUM_PARALLEL 2
+```
+
+Create `config.json` to change models, parallel calls or page size, for example:
 
 ```json
 { "models": { "translator": "translategemma:12b" }, "page": { "width": "17cm", "height": "24cm" } }

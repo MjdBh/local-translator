@@ -8,10 +8,12 @@ DEFAULTS = {
         "translator": "translategemma:27b",  # first draft
         "general": "gemma4:31b",             # glossary, editor, fallback translator
     },
+    "parallel": 2,  # model calls at once; Ollama must allow it (OLLAMA_NUM_PARALLEL)
     "translate_batch_chars": 1200,
     "edit_window_paragraphs": 6,
     "skip_titles": ["cover", "contents", "table of contents", "copyright", "index", "title page",
-                    "also by", "praise for"],
+                    "also by", "praise for", "notes", "endnotes", "references", "bibliography",
+                    "works cited", "sources"],
     "page": {"width": "14.8cm", "height": "21cm", "margin": "1.8cm 1.6cm 2cm 1.6cm",
              "font_size": "11.5pt", "line_height": "1.95"},
     "chrome": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
