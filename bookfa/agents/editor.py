@@ -4,7 +4,7 @@ import re
 
 from ..book import glossary_lines, is_stale, read_paras, sha, terms_in, write_paras
 from ..config import CONFIG
-from ..llm import ask_json
+from ..llm import ask_json, unload
 from .. import lint
 from ..persian import latin_ratio, normalize
 from ..progress import Progress
@@ -102,6 +102,10 @@ def run(book, force=False, only=None, **_):
         return
     total = sum(len(p) for _, en, _ in todo for p in en)
     print(f"  edit: {len(todo)} chapters, {total:,} chars, model {model}\n")
+    tr = CONFIG["models"]["translator"]
+    if tr != model:
+        print(f"  edit: freeing memory (unloading {tr}), then loading {model}; the first call can take a few minutes")
+        unload(tr)
     prog = Progress(book, "edit", total)
     for ch, en, fa in todo:
         out = book.fa_edited(ch)

@@ -81,6 +81,14 @@ def parse_json(text):
     return None
 
 
+def unload(model):
+    """Ask Ollama to drop a model from memory now."""
+    try:
+        _post("/api/generate", {"model": model, "keep_alive": 0}, timeout=60)
+    except Exception:
+        pass
+
+
 def model_exists(model):
     try:
         tags = _post("/api/show", {"model": model}, timeout=30)

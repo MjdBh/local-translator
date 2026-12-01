@@ -39,6 +39,16 @@ class Progress:
         self.lock = threading.Lock()
         self.chapters = {}     # id -> state for the status file
         self.calls = []        # labels of model calls running right now
+        self.action_since = time.time()
+        self._stop = threading.Event()
+        threading.Thread(target=self._tick, daemon=True).start()  # redraw while a model call blocks
+
+    def _tick(self):
+        while not self._stop.wait(1.0):
+            try:
+                self.draw()
+            except Exception:
+                pass
 
     # ----- updates -----
     def set_chapter(self, cid, title, total):
@@ -53,12 +63,13 @@ class Progress:
         self.draw(force=True)
 
     def doing(self, text):
-        self.action = text
+        self.action, self.action_since = text, time.time()
         self.draw()
 
     def call_start(self, label):
         with self.lock:
             self.calls.append(label)
+            self.action_since = time.time()
             self.action = f"{len(self.calls)} calls running: " + ", ".join(self.calls)
         self.draw()
 
@@ -98,7 +109,9 @@ class Progress:
             f"  {self.stage:9} {_bar(pct)} {pct*100:5.1f}%  {self.done:,}/{self.total:,} {self.unit}"
             f"  ETA {_dur(eta)}  ({per_min:,.0f} {self.unit}/min, ran {_dur(time.time() - self.start)})",
             f"  chapter   {_bar(self.ch_done / self.ch_total)} {self.ch_done}/{self.ch_total}  {self.chapter}",
-            f"  now: {self.action[:90]}",
+            f"  now: {self.action[:90]}  [{_dur(time.time() - self.action_since)}]"
+            + ("  (first call loads the model, can take minutes)"
+               if self.fresh == 0 and time.time() - self.action_since > 60 else ""),
             f"  {counts}",
         ]
 
@@ -139,6 +152,7 @@ class Progress:
         (self.book.root / "progress.json").write_text(json.dumps(data, ensure_ascii=False, indent=1))
 
     def finish(self, text=""):
+        self._stop.set()
         self.action = text or "finished"
         self.draw(force=True)
         data = json.loads((self.book.root / "progress.json").read_text())
