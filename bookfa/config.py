@@ -12,7 +12,7 @@ DEFAULTS = {
     "parallel": 2,  # model calls at once; Ollama must allow it (OLLAMA_NUM_PARALLEL=2)
     "translate_batch_chars": 1200,
     "edit_window_paragraphs": 6,
-    "backtranslate_every": 6,  # check every Nth edit window by back-translation; 0 = off
+    "backtranslate_every": 0,  # slow: check every Nth edit window by back-translation; 0 = off (numbers are always checked)
     "skip_titles": ["cover", "contents", "table of contents", "copyright", "index", "title page",
                     "also by", "praise for", "notes", "endnotes", "references", "bibliography",
                     "works cited", "sources"],

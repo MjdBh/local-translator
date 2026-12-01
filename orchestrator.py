@@ -166,6 +166,14 @@ def cmd_check():
         good = model_exists(m)
         ok &= good
         print(f"  {'✔' if good else '✘'} {role} model {m}" + ("" if good else f"   -> ollama pull {m}"))
+    try:
+        import subprocess
+        par = subprocess.run(["launchctl", "getenv", "OLLAMA_NUM_PARALLEL"], capture_output=True, text=True).stdout.strip()
+    except Exception:
+        par = ""
+    if CONFIG.get("parallel", 1) > 1 and not par:
+        print("  ! OLLAMA_NUM_PARALLEL is not set, so Ollama runs 1 call at a time and parallel calls only queue.\n"
+              "    Fix: launchctl setenv OLLAMA_NUM_PARALLEL 2   then quit and reopen Ollama")
     chrome = Path(CONFIG["chrome"]).exists() or shutil.which("chromium")
     print(f"  {'✔' if chrome else '✘'} Chrome for PDF output")
     return ok and chrome

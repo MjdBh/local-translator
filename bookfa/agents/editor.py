@@ -122,10 +122,23 @@ def _backtranslate(model, start, en, fa, cache, save):
     return out
 
 
+FA_TO_EN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+NUM = re.compile(r"(?<![\w.:])\d+(?::\d{2})?(?:[.,]\d+)?(?![\w])")
+
+
+def _numbers(text):
+    t = text.translate(FA_TO_EN_DIGITS).replace("٫", ".").replace("٬", ",")
+    t = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", t)  # 1,000 -> 1000
+    return {m.replace(",", ".") for m in NUM.findall(t)}
+
+
 def _check(en_paras, fa_paras, glossary):
-    """Deterministic QA: glossary use and untranslated text."""
+    """Deterministic QA: numbers, glossary use and untranslated text."""
     problems = []
     for i, (en, fa) in enumerate(zip(en_paras, fa_paras), 1):
+        missing = sorted(n for n in _numbers(en) - _numbers(fa) if len(n) > 1)
+        if missing:
+            problems.append(f"¶{i}: number(s) {', '.join(missing[:5])} not found in the Persian (may be spelled out)")
         for g in terms_in(en, glossary):
             core = re.split(r"\s*[(（]", g["fa"])[0].strip() or g["fa"]  # "REM (خواب سریع)" -> "REM"
             if normalize(core) not in fa and core not in fa:
@@ -154,10 +167,8 @@ def _window(model, s, e, f, glossary, style, cache, save, bt_every, win):
     data = cache[key] if cached else (ask_json(model, system, user) or {})
     notes, issues, new = [], [], list(f)
     edits = data.get("edits")
-    redo = []  # paragraph indexes (inside the window) that need a full rewrite
     if not isinstance(edits, list):
-        notes.append(f"¶{s + 1}-{s + len(e)}: editor answer unusable, rewriting the window in full")
-        redo = list(range(len(f)))
+        notes.append(f"¶{s + 1}-{s + len(e)}: editor answer unusable, draft kept")
     else:
         if not cached:
             save(key, data)
@@ -170,20 +181,8 @@ def _window(model, s, e, f, glossary, style, cache, save, bt_every, win):
             if not 0 <= k < len(f):
                 continue
             new[k], failed = apply_fixes(new[k], ed.get("fix"))
-            if failed:
-                redo.append(k)
-                notes.append(f"¶{s + k + 1}: {len(failed)} replacement(s) did not match the text, rewriting the paragraph")
-    for k in sorted(set(redo)):  # fallback: full rewrite of just that paragraph
-        sysf = EDIT_SYS.format(n=1, rules=ALL_RULES, style=style[:2000],
-                               glossary=glossary_lines(terms_in(e[k], glossary)) or "(none)")
-        out = ask_json(model, sysf, f"[1] EN: {e[k]}\n[1] FA: {f[k]}") or {}
-        got = out.get("paragraphs")
-        if isinstance(got, list) and len(got) == 1 and isinstance(got[0], str) and got[0].strip():
-            new[k] = got[0].strip()
-            issues += [str(x) for x in out.get("issues", []) if x]
-        else:
-            new[k] = f[k]
-            notes.append(f"¶{s + k + 1}: full rewrite failed, draft kept")
+            for fx in failed:  # no extra model call: list it so you can apply it by hand
+                notes.append(f"¶{s + k + 1}: could not apply «{str(fx.get('old'))[:60]}» -> «{str(fx.get('new'))[:60]}»")
     problems = []
     if bt_every and (s // win) % bt_every == 0:
         found = _backtranslate(model, s, e, new, cache, save)
