@@ -23,7 +23,7 @@ Glossary:
 def _translate(text, model, glossary, style):
     if "translategemma" in model:
         return chat(model, [{"role": "user", "content": TG_PROMPT.format(text=text)}],
-                    temperature=0.1, num_ctx=4096)
+                    temperature=0.1, num_ctx=TG_NUM_CTX)
     hits = terms_in(text, glossary)
     sys = GEN_SYS.format(style=style[:1500], glossary=glossary_lines(hits) or "(none)")
     return chat(model, [{"role": "system", "content": sys}, {"role": "user", "content": text}],

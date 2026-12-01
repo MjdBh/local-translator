@@ -7,13 +7,16 @@ import urllib.request
 
 from .config import CONFIG
 
+TG_NUM_CTX = 32768   # context window for translategemma calls
+
 TG_PROMPT = (
-    "You are a professional English (en) to Persian (fa) translator. Your goal is to accurately "
     "convey the meaning and nuances of the original English text while adhering to Persian grammar, "
     "vocabulary, and cultural sensitivities.\n"
     "Produce only the Persian translation, without any additional explanations or commentary. "
     "Please translate the following English text into Persian:\n\n\n{text}"
 )
+
+TG_NUM_CTX = 32768   # context window for translategemma calls
 
 
 def _post(path, body, timeout=1800):
