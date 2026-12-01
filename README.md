@@ -8,7 +8,7 @@ Five agents run in order. The **orchestrator** (`./book`) runs one stage, then s
 | 2 | Terminologist (glossary) | gemma4:26b | `02_glossary/glossary.csv`, `02_glossary/style.md` |
 | 3 | Translator | translategemma:27b (falls back to gemma4:26b) | `03_translate/NN.fa.md` |
 | 4 | Editor | gemma4:26b (fast MoE) + Persian typography rules | `04_edit/NN.fa.md`, `04_edit/NN.fa.report.md` |
-| 5 | Typesetter | headless Chrome + Vazirmatn font | `05_typeset/<book>.fa.pdf` |
+| 5 | Typesetter | headless Chrome + Vazirmatn font, 2 passes + overlay | `05_typeset/book.pdf`, `qa_report.json`, `review.json` |
 
 ## Use
 
@@ -48,6 +48,25 @@ Ideas come from [persianskills](https://github.com/a-ahandani/persianskills) (MI
 ## Edit speed
 
 The editor returns only small replacements (`old` -> `new`) instead of rewriting every paragraph, because writing text is the slow part (about 11 tokens/s on the dense gemma4:31b I first used). A replacement that does not match the text is listed in the report instead of costing another call. Windows run `parallel` at a time. The edit model is `models.editor` (default `gemma4:26b`, a mixture-of-experts model with about 4B active parameters per token; install with `ollama pull gemma4:26b`).
+
+## Structure (Reader)
+
+The Reader reads the font size and weight of every line in the PDF (`bookfa/headings.py`). Lines larger than the body text, or whole bold lines, are headings. Lines of one heading that the PDF wrapped are joined. Sizes, largest first, give levels: chapter (from the PDF bookmarks), section (`##`), sub-section (`###`). Short bold ALL-CAPS lines such as "SLEEP PROTOCOL" or lines ending in ":" are labels, printed as small lines above a title. The result is saved in `01_extract/headings.json`.
+
+A book that was extracted before this change keeps its paragraph files (so translations stay aligned). The typesetter still uses `headings.json` for levels and joins split headings. Headings that the old Reader glued into a body paragraph stay as they are; re-extract (`./book stage extract <book> --force`) only for a new book.
+
+## Typesetting (spec)
+
+- Trim `vaziri` 170x240 mm (or `roqe` 145x215 mm) in `config.json` -> `typeset.trim`. Mirrored margins: inner 22, outer 18, top 22, bottom 24 mm.
+- Front matter: cover, half title, title page, copyright page (from `publisher`, `year`, `isbn`, `translator_fa` in `01_extract/book.json`; empty fields are left out), front sections (Disclaimer, Dedication...), contents (2 levels, dotted leaders, Persian digits).
+- Chapters open on odd (right-hand) pages. Blank pages are added where needed and have no header or number. The page count is padded to a multiple of 4.
+- Running headers: book title on even pages, chapter title on odd pages, none on chapter-start pages. Page numbers in Persian digits at the outer bottom corner. Body pages are numbered from 1.
+- Body: 11.5 pt Vazirmatn, leading 1.55, justified, first-line indent 6 mm (none after headings, labels, lists, quotes), widows/orphans 2, headings kept with the next line.
+- Normalization: the linter's fixes, a non-breaking space between a number and its unit (۲۰ میلی‌گرم), English runs isolated as LTR so punctuation stays on the right side.
+- How: pass 1 measures where every heading lands (PDF bookmarks), pass 2 adds the blank pages and the contents numbers, then headers and numbers are printed as an overlay PDF and merged (Chrome cannot reset the page counter or hide a header on the first page of a chapter).
+- `qa_report.json`: fonts embedded, trim size, chapters on odd pages, clean blank pages, contents numbers = real pages, no heading alone at the bottom of a page, page count, no Arabic ي/ك, no Latin digits in Persian text, text unchanged. Any error stops the build.
+- `review.json` (nothing is changed): nested or dense parentheses, long asides, repeated English terms in parentheses, short lists, mixed list punctuation, long headings, level jumps, unclear half-spaces.
+- Test one part: `./book stage typeset mybook --only 03,04`.
 
 ## Rules for hand edits
 
