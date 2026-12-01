@@ -5,9 +5,9 @@ Five agents run in order. The **orchestrator** (`./book`) runs one stage, then s
 | # | Agent | Model | Output you can edit |
 |---|---|---|---|
 | 1 | Reader (extract) | none | `01_extract/chapters/NN.en.md`, `01_extract/book.json` |
-| 2 | Terminologist (glossary) | gemma4:31b | `02_glossary/glossary.csv`, `02_glossary/style.md` |
-| 3 | Translator | translategemma:27b (falls back to gemma4:31b) | `03_translate/NN.fa.md` |
-| 4 | Editor | gemma4:26b (fast MoE; falls back to gemma4:31b if not installed) + Persian typography rules | `04_edit/NN.fa.md`, `04_edit/NN.fa.report.md` |
+| 2 | Terminologist (glossary) | gemma4:26b | `02_glossary/glossary.csv`, `02_glossary/style.md` |
+| 3 | Translator | translategemma:27b (falls back to gemma4:26b) | `03_translate/NN.fa.md` |
+| 4 | Editor | gemma4:26b (fast MoE) + Persian typography rules | `04_edit/NN.fa.md`, `04_edit/NN.fa.report.md` |
 | 5 | Typesetter | headless Chrome + Vazirmatn font | `05_typeset/<book>.fa.pdf` |
 
 ## Use
@@ -47,7 +47,7 @@ Ideas come from [persianskills](https://github.com/a-ahandani/persianskills) (MI
 
 ## Edit speed
 
-The editor returns only small replacements (`old` -> `new`) instead of rewriting every paragraph, because writing text is the slow part (about 11 tokens/s on gemma4:31b here). A replacement that does not match the text is retried as a full rewrite of that paragraph. Windows run `parallel` at a time. The edit model is `models.editor` (default `gemma4:26b`, a mixture-of-experts model with about 4B active parameters per token; install with `ollama pull gemma4:26b`).
+The editor returns only small replacements (`old` -> `new`) instead of rewriting every paragraph, because writing text is the slow part (about 11 tokens/s on the dense gemma4:31b I first used). A replacement that does not match the text is retried as a full rewrite of that paragraph. Windows run `parallel` at a time. The edit model is `models.editor` (default `gemma4:26b`, a mixture-of-experts model with about 4B active parameters per token; install with `ollama pull gemma4:26b`).
 
 ## Rules for hand edits
 

@@ -6,7 +6,7 @@ DEFAULTS = {
     "ollama_host": "http://127.0.0.1:11434",
     "models": {
         "translator": "translategemma:27b",  # first draft
-        "general": "gemma4:31b",             # glossary, fallback translator
+        "general": "gemma4:26b",             # glossary, fallback translator
         "editor": "gemma4:26b",              # edit stage; MoE, ~4B active per token = much faster
     },
     "parallel": 2,  # model calls at once; Ollama must allow it (OLLAMA_NUM_PARALLEL=2)
