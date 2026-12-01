@@ -1,14 +1,37 @@
-"""Agent 4 - Editor: checks the Persian draft against the English, fixes it, enforces the glossary."""
+"""Agent 4 - Editor: checks the Persian draft against the English, fixes it, enforces the glossary.
+
+Speed: the model returns only small replacements ("old" -> "new") instead of rewriting every
+paragraph, because writing text is the slow part. Windows run in parallel. A paragraph whose
+replacement cannot be applied is rewritten in full as a fallback.
+"""
 import json
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from ..book import glossary_lines, is_stale, read_paras, sha, terms_in, write_paras
 from ..config import CONFIG
-from ..llm import ask_json, unload
+from ..llm import ask_json, model_exists, unload
 from .. import lint
 from ..persian import latin_ratio, normalize
 from ..progress import Progress
 from ..rules import ALL_RULES
+
+FIX_SYS = """You are the senior Persian copy-editor of a professional publishing house.
+You get numbered English paragraphs ([n] EN) and their Persian draft translation ([n] FA).
+Do NOT rewrite whole paragraphs. List only the small corrections that are needed.
+Look for: mistranslation, omission, addition, wrong glossary term, wrong person or tense,
+awkward or machine-sounding Persian (follow the style rules below), wrong punctuation.
+For every paragraph that needs a change give replacements:
+  {"n": 3, "fix": [{"old": "exact words copied from the Persian draft", "new": "corrected words"}]}
+"old" must be copied exactly from the draft, 2 to 12 words, long enough to be unique in that paragraph.
+If a whole sentence must change, "old" is that sentence. Leave out paragraphs that are already good.
+Return JSON: {"edits":[...], "issues":["short note for each important fix"]}
+Return {"edits":[],"issues":[]} when nothing needs changing.
+
+<<RULES>>
+Translation brief:
+<<STYLE>>"""
 
 EDIT_SYS = """You are the senior Persian copy-editor of a professional publishing house.
 You receive numbered English source paragraphs and their Persian draft translation.
@@ -30,6 +53,38 @@ Translation brief:
 Glossary for this passage:
 {glossary}"""
 
+ZW = "\u200c"
+
+
+def _find(par, old):
+    """Locate `old` in `par`, ignoring spaces and half-spaces (models often drop or add them)."""
+    idx = [i for i, ch in enumerate(par) if ch not in (ZW, " ")]
+    plain = "".join(par[i] for i in idx)
+    needle = old.replace(ZW, "").replace(" ", "")
+    if not needle:
+        return None
+    pos = plain.find(needle)
+    if pos < 0:
+        return None
+    return idx[pos], idx[pos + len(needle) - 1] + 1
+
+
+def apply_fixes(par, fixes):
+    """Apply [{"old","new"}] to one paragraph. Returns (new paragraph, [fixes that did not match])."""
+    failed = []
+    for fx in fixes if isinstance(fixes, list) else []:
+        if not isinstance(fx, dict):
+            continue
+        old, new = str(fx.get("old", "")), str(fx.get("new", ""))
+        if not old.strip() or old == new:
+            continue
+        span = _find(par, old)
+        if span is None:
+            failed.append(fx)
+        else:
+            par = par[:span[0]] + new + par[span[1]:]
+    return par, failed
+
 
 BT_SYS = """Translate this Persian text into plain English, paragraph by paragraph, as faithfully as you can.
 Translate only what the Persian says. Do not guess what an original might have said.
@@ -43,7 +98,7 @@ Return JSON: {"problems":[{"n":paragraph number,"severity":"high or medium","iss
 Return an empty list when the meaning is the same."""
 
 
-def _backtranslate(model, start, en, fa, cache, cf):
+def _backtranslate(model, start, en, fa, cache, save):
     """Back-translate the edited Persian, then compare with the English. Returns problem strings."""
     key = sha("bt" + model + "".join(fa))
     if key in cache:
@@ -56,8 +111,7 @@ def _backtranslate(model, start, en, fa, cache, cf):
         pairs = "\n\n".join(f"[{i + 1}] ORIGINAL: {a}\n[{i + 1}] BACK-TRANSLATION: {b}"
                             for i, (a, b) in enumerate(zip(en, parts)))
         data = ask_json(model, CMP_SYS, pairs) or {"problems": []}
-        cf.write(json.dumps({"k": key, "v": data}, ensure_ascii=False) + "\n")
-        cf.flush()
+        save(key, data)
     out = []
     for pr in data.get("problems", []):
         try:
@@ -81,9 +135,67 @@ def _check(en_paras, fa_paras, glossary):
     return problems
 
 
+def _pick_model():
+    wanted = CONFIG["models"].get("editor") or CONFIG["models"]["general"]
+    if wanted != CONFIG["models"]["general"] and not model_exists(wanted):
+        print(f"  edit: model {wanted} is not installed (ollama pull {wanted}); using {CONFIG['models']['general']}")
+        return CONFIG["models"]["general"]
+    return wanted
+
+
+def _window(model, s, e, f, glossary, style, cache, save, bt_every, win):
+    """Edit one window of paragraphs. Returns (new paragraphs, issues, problems, from_cache, notes)."""
+    hits = terms_in(" ".join(e), glossary)
+    system = FIX_SYS.replace("<<RULES>>", ALL_RULES).replace("<<STYLE>>", style[:2000])
+    user = ("Glossary for this passage:\n" + (glossary_lines(hits) or "(none)") + "\n\nParagraphs:\n"
+            + "\n\n".join(f"[{s + k + 1}] EN: {a}\n[{s + k + 1}] FA: {b}" for k, (a, b) in enumerate(zip(e, f))))
+    key = sha(model + system + user)
+    cached = key in cache
+    data = cache[key] if cached else (ask_json(model, system, user) or {})
+    notes, issues, new = [], [], list(f)
+    edits = data.get("edits")
+    redo = []  # paragraph indexes (inside the window) that need a full rewrite
+    if not isinstance(edits, list):
+        notes.append(f"¶{s + 1}-{s + len(e)}: editor answer unusable, rewriting the window in full")
+        redo = list(range(len(f)))
+    else:
+        if not cached:
+            save(key, data)
+        issues = [str(x) for x in data.get("issues", []) if x]
+        for ed in edits:
+            try:
+                k = int(ed.get("n")) - s - 1
+            except (TypeError, ValueError, AttributeError):
+                continue
+            if not 0 <= k < len(f):
+                continue
+            new[k], failed = apply_fixes(new[k], ed.get("fix"))
+            if failed:
+                redo.append(k)
+                notes.append(f"¶{s + k + 1}: {len(failed)} replacement(s) did not match the text, rewriting the paragraph")
+    for k in sorted(set(redo)):  # fallback: full rewrite of just that paragraph
+        sysf = EDIT_SYS.format(n=1, rules=ALL_RULES, style=style[:2000],
+                               glossary=glossary_lines(terms_in(e[k], glossary)) or "(none)")
+        out = ask_json(model, sysf, f"[1] EN: {e[k]}\n[1] FA: {f[k]}") or {}
+        got = out.get("paragraphs")
+        if isinstance(got, list) and len(got) == 1 and isinstance(got[0], str) and got[0].strip():
+            new[k] = got[0].strip()
+            issues += [str(x) for x in out.get("issues", []) if x]
+        else:
+            new[k] = f[k]
+            notes.append(f"¶{s + k + 1}: full rewrite failed, draft kept")
+    problems = []
+    if bt_every and (s // win) % bt_every == 0:
+        found = _backtranslate(model, s, e, new, cache, save)
+        problems = found if found is not None else None
+    return new, issues, problems, cached, notes
+
+
 def run(book, force=False, only=None, **_):
-    model = CONFIG["models"]["general"]
+    model = _pick_model()
     win = CONFIG["edit_window_paragraphs"]
+    workers = max(1, int(CONFIG.get("parallel", 2)))
+    bt_every = int(CONFIG.get("backtranslate_every", 6))
     glossary, style = book.glossary(), book.style()
     todo = []
     for ch in book.chapters(only):
@@ -101,12 +213,11 @@ def run(book, force=False, only=None, **_):
     if not todo:
         return
     total = sum(len(p) for _, en, _ in todo for p in en)
-    print(f"  edit: {len(todo)} chapters, {total:,} chars, model {model}\n")
-    tr = CONFIG["models"]["translator"]
-    if tr != model:
-        print(f"  edit: freeing memory (unloading {tr}), then loading {model}; the first call can take a few minutes")
-        unload(tr)
+    print(f"  edit: {len(todo)} chapters, {total:,} chars, model {model}, {workers} calls at once\n")
+    for other in {CONFIG["models"]["translator"], CONFIG["models"]["general"]} - {model}:
+        unload(other)  # free memory so the editor model loads alone
     prog = Progress(book, "edit", total)
+    lock = threading.Lock()
     for ch, en, fa in todo:
         out = book.fa_edited(ch)
         prog.set_chapter(ch["id"], ch["title"], len(en))
@@ -114,55 +225,50 @@ def run(book, force=False, only=None, **_):
         cache = {}
         if cache_f.exists() and not force:
             for line in cache_f.read_text().splitlines():
-                d = json.loads(line)
-                cache[d["k"]] = d["v"]
-        edited, issues, bt_problems = [], [], []
+                try:
+                    d = json.loads(line)
+                    cache[d["k"]] = d["v"]
+                except (ValueError, KeyError):
+                    pass
+        results, issues, bt_problems = {}, [], []
         with open(cache_f, "a", encoding="utf-8") as cf:
-            for s in range(0, len(en), win):
+            def save(key, data):
+                with lock:
+                    cf.write(json.dumps({"k": key, "v": data}, ensure_ascii=False) + "\n")
+                    cf.flush()
+
+            def work(s):
                 e, f = en[s:s + win], fa[s:s + win]
-                label, n_chars = f"¶{s + 1}-{s + len(e)}", sum(map(len, e))
-                hits = terms_in(" ".join(e), glossary)
-                sys = EDIT_SYS.format(n=len(e), rules=ALL_RULES, style=style[:2000],
-                                      glossary=glossary_lines(hits) or "(none)")
-                ctx = f"Previous edited paragraph (context only):\n{edited[-1]}\n\n" if edited else ""
-                user = ctx + "\n\n".join(f"[{s + k + 1}] EN: {a}\n[{s + k + 1}] FA: {b}"
-                                         for k, (a, b) in enumerate(zip(e, f)))
-                key = sha(model + sys + user)
-                if key in cache:
-                    data = cache[key]
-                    prog.doing(f"{label}: already edited (cache)")
-                else:
-                    prog.doing(f"{label}: editing {len(e)} paragraphs with {model}, {len(hits)} glossary terms")
-                    prog.count("model calls")
-                    data = ask_json(model, sys, user) or {}
-                new = data.get("paragraphs")
-                if isinstance(new, list) and len(new) == len(f) and all(isinstance(x, str) and x.strip() for x in new):
-                    edited += [x.strip() for x in new]
-                    issues += [str(x) for x in data.get("issues", [])]
-                    prog.count("fixes", len(data.get("issues", [])))
-                    if key not in cache:
-                        cf.write(json.dumps({"k": key, "v": data}, ensure_ascii=False) + "\n")
-                        cf.flush()
-                else:
-                    edited += f
-                    issues.append(f"{label}: editor output unusable, draft kept")
-                    prog.count("draft kept")
-                    prog.note(f"  ! {label}: editor answer unusable, draft kept")
-                every = int(CONFIG.get("backtranslate_every", 3))
-                if every and (s // win) % every == 0:
-                    prog.doing(f"{label}: back-translation check (Persian -> English -> compare)")
-                    prog.count("model calls", 2)
-                    found = _backtranslate(model, s, e, edited[s:], cache, cf)
-                    if found is None:
+                label = f"¶{s + 1}-{s + len(e)}"
+                prog.call_start(label)
+                prog.count("model calls")
+                try:
+                    return s, e, _window(model, s, e, f, glossary, style, cache, save, bt_every, win)
+                finally:
+                    prog.call_end(label)
+
+            with ThreadPoolExecutor(workers) as pool:
+                for fut in as_completed([pool.submit(work, s) for s in range(0, len(en), win)]):
+                    s, e, (new, iss, problems, cached, notes) = fut.result()
+                    results[s] = new
+                    issues += iss
+                    prog.count("fixes", len(iss))
+                    for n in notes:
+                        issues.append(n)
+                        prog.count("fallbacks")
+                        prog.note(f"  ! {n}")
+                    if problems is None:
                         prog.count("bt skipped")
-                    else:
-                        prog.count("bt checked")
-                        for sev, text in found:
+                    elif problems != []:
+                        for sev, text in problems:
                             bt_problems.append(text)
                             prog.count("bt problems")
                             if sev == "high":
                                 prog.note(f"  ! {text}")
-                prog.advance(n_chars, len(e), cached=key in cache)
+                    if problems is not None and not cached and bt_every and (s // win) % bt_every == 0:
+                        prog.count("bt checked")
+                    prog.advance(sum(map(len, e)), len(e), cached=cached)
+        edited = [p for s in sorted(results) for p in results[s]]
         prog.doing(f"chapter {ch['id']}: Persian typography + glossary check")
         edited = [lint.fix(normalize(p)) for p in edited]
         write_paras(out, edited)

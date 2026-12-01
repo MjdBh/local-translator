@@ -6,12 +6,13 @@ DEFAULTS = {
     "ollama_host": "http://127.0.0.1:11434",
     "models": {
         "translator": "translategemma:27b",  # first draft
-        "general": "gemma4:31b",             # glossary, editor, fallback translator
+        "general": "gemma4:31b",             # glossary, fallback translator
+        "editor": "gemma4:26b",              # edit stage; MoE, ~4B active per token = much faster
     },
     "parallel": 2,  # model calls at once; Ollama must allow it (OLLAMA_NUM_PARALLEL=2)
     "translate_batch_chars": 1200,
     "edit_window_paragraphs": 6,
-    "backtranslate_every": 3,  # check every Nth edit window by back-translation; 0 = off
+    "backtranslate_every": 6,  # check every Nth edit window by back-translation; 0 = off
     "skip_titles": ["cover", "contents", "table of contents", "copyright", "index", "title page",
                     "also by", "praise for", "notes", "endnotes", "references", "bibliography",
                     "works cited", "sources"],
