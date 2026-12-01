@@ -8,7 +8,7 @@ DEFAULTS = {
         "translator": "translategemma:27b",  # first draft
         "general": "gemma4:31b",             # glossary, editor, fallback translator
     },
-    "parallel": 2,  # model calls at once; Ollama must allow it (OLLAMA_NUM_PARALLEL)
+    "parallel": 3,  # model calls at once; Ollama must allow it (OLLAMA_NUM_PARALLEL=3)
     "translate_batch_chars": 1200,
     "edit_window_paragraphs": 6,
     "skip_titles": ["cover", "contents", "table of contents", "copyright", "index", "title page",

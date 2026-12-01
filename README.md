@@ -45,10 +45,10 @@ Each stage skips chapters whose files are newer than their inputs. The translato
 
 ## Settings
 
-The glossary agent counts terms over the whole book in Python first. It then sends only the term list to the model, `parallel` batches at a time (default 2), and saves `glossary.csv` after each batch. For real parallel model calls, let Ollama take them (then restart Ollama):
+Glossary and translate send `parallel` model calls at once (default 3). The translator saves bad paragraphs and retries them all with gemma4 at the end, so the two models do not swap in and out mid-run. Ollama must allow 3 calls at once; set this once, then quit and reopen Ollama:
 
 ```sh
-launchctl setenv OLLAMA_NUM_PARALLEL 2
+launchctl setenv OLLAMA_NUM_PARALLEL 3
 ```
 
 Create `config.json` to change models, parallel calls or page size, for example:

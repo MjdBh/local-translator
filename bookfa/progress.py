@@ -38,6 +38,7 @@ class Progress:
         self.last_draw = self.last_save = 0
         self.lock = threading.Lock()
         self.chapters = {}     # id -> state for the status file
+        self.calls = []        # labels of model calls running right now
 
     # ----- updates -----
     def set_chapter(self, cid, title, total):
@@ -53,6 +54,19 @@ class Progress:
 
     def doing(self, text):
         self.action = text
+        self.draw()
+
+    def call_start(self, label):
+        with self.lock:
+            self.calls.append(label)
+            self.action = f"{len(self.calls)} calls running: " + ", ".join(self.calls)
+        self.draw()
+
+    def call_end(self, label):
+        with self.lock:
+            if label in self.calls:
+                self.calls.remove(label)
+            self.action = (f"{len(self.calls)} calls running: " + ", ".join(self.calls)) if self.calls else "waiting"
         self.draw()
 
     def advance(self, units, ch_units=0, cached=False):
