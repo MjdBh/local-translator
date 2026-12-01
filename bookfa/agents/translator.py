@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from ..book import is_stale, read_paras, sha, terms_in, glossary_lines, write_paras
 from ..config import CONFIG
-from ..llm import TG_PROMPT, chat
+from ..llm import TG_NUM_CTX, TG_PROMPT, chat
 from ..persian import latin_ratio
 from ..progress import Progress
 
