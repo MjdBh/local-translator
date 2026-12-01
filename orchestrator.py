@@ -7,6 +7,7 @@
   ./book run mybook --from edit          # redo from a stage (after you fixed files)
   ./book stage translate mybook --only 03 --force
   ./book status mybook
+  ./book lint mybook                       # Persian style flags (linter) -> lint.md
   ./book check
 """
 import argparse
@@ -142,6 +143,23 @@ def cmd_status(book):
         print(f"   {c['id']} {flags:2} {c['title'][:45]:45} {state}")
 
 
+def cmd_lint(book):
+    from bookfa import lint
+    from bookfa.book import read_paras
+    out, total = ["# Persian lint report\n"], 0
+    for ch in book.chapters():
+        f = book.fa_edited(ch) if book.fa_edited(ch).exists() else book.fa_draft(ch)
+        if not f.exists():
+            continue
+        paras = read_paras(f)
+        items = lint.flags(paras)
+        total += len(items)
+        print(f"  {ch['id']} {ch['title'][:45]:45} {len(items)} flags")
+        out += [f"\n## {ch['id']} {ch['title']} ({f.parent.name})"] + (lint.report_lines(items) or ["- none"])
+    (book.root / "lint.md").write_text("\n".join(out) + "\n", encoding="utf-8")
+    print(f"\n  {total} flags in total -> {book.root / 'lint.md'}")
+
+
 def cmd_check():
     ok = True
     for role, m in CONFIG["models"].items():
@@ -173,6 +191,7 @@ def main():
     sp.add_argument("target")
     sp.add_argument("--watch", action="store_true", help="refresh every 3 s (Ctrl-C to stop)")
     sub.add_parser("check")
+    sub.add_parser("lint").add_argument("target")
     a = ap.parse_args()
 
     if a.cmd == "check":
@@ -188,6 +207,8 @@ def main():
     elif a.cmd == "stage":
         book = resolve(a.target)
         run_stage(book, a.stage, load_state(book), force=a.force, only=a.only)
+    elif a.cmd == "lint":
+        cmd_lint(resolve(a.target))
     elif a.cmd == "status":
         book = resolve(a.target)
         while True:

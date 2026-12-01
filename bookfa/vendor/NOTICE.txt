@@ -1,0 +1,4 @@
+persian_lint.py is copied unchanged from
+https://github.com/a-ahandani/persianskills (skills/persian-translation/scripts)
+original project https://github.com/Mojtaba-Alehosseini/persian-skill
+License: MIT, see LICENSE-persian-skill.txt

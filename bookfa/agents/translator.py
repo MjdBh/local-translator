@@ -9,12 +9,14 @@ from ..config import CONFIG
 from ..llm import TG_NUM_CTX, TG_PROMPT, chat
 from ..persian import latin_ratio
 from ..progress import Progress
+from ..rules import ALL_RULES
 
 GEN_SYS = """You are a professional literary translator from English to Persian (Farsi) for an Iranian publisher.
 Translate faithfully and completely into fluent, formal written Persian. Do not summarise, skip or add anything.
 Keep paragraph breaks exactly: paragraphs are separated by one blank line, output the same number of paragraphs.
 A line starting with '#' is a heading: keep the '#' marks and translate the heading text.
 Use the glossary renderings exactly. Output only the Persian text.
+{rules}
 {style}
 Glossary:
 {glossary}"""
@@ -25,7 +27,7 @@ def _translate(text, model, glossary, style):
         return chat(model, [{"role": "user", "content": TG_PROMPT.format(text=text)}],
                     temperature=0.1, num_ctx=TG_NUM_CTX)
     hits = terms_in(text, glossary)
-    sys = GEN_SYS.format(style=style[:1500], glossary=glossary_lines(hits) or "(none)")
+    sys = GEN_SYS.format(rules=ALL_RULES, style=style[:1500], glossary=glossary_lines(hits) or "(none)")
     return chat(model, [{"role": "system", "content": sys}, {"role": "user", "content": text}],
                 temperature=0.2, num_ctx=8192)
 

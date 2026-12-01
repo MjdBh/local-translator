@@ -1,3 +1,4 @@
 .venv/
 __pycache__/
 books/
+.DS_Store

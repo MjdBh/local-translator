@@ -36,6 +36,15 @@ Translate and edit show live bars: whole stage (with ETA and speed), current cha
 
 Each stage skips chapters whose files are newer than their inputs. The translator caches each paragraph, so a stop (Ctrl-C) resumes where it left off.
 
+## Persian quality checks (edit stage)
+
+- **Style rules** (`bookfa/rules.py`): 12 rules against machine Persian (plain verbs, no calqued «یک» or «توسط», no filler, no em dash, keep every number and hedge) plus book rules (names by sound, units stay, one register per speaker). They are in the gemma4 editor prompt and in the gemma4 retry translator prompt.
+- **Linter** (`bookfa/vendor/persian_lint.py`, MIT, copied unchanged): fixes Arabic letters, digits, punctuation, half-spaces. It also flags, but never changes, phrases such as «به عنوان», «توسط», «میباشد». Flags go to the end of each `04_edit/NN.fa.report.md`. Run it on any time: `./book lint mybook` writes `lint.md`.
+- **Back-translation check**: for every 3rd edit window, gemma4 translates the edited Persian back to English without seeing the original, then compares with the original. Number, name, unit, negation or hedge changes land in "Needs your review". Set `"backtranslate_every": 0` in `config.json` to turn it off, `1` to check every window. It adds about 15 to 20% to edit time (estimate).
+- **Style brief** now also records narration register, dialogue register and «شما / تو» default.
+
+Ideas come from [persianskills](https://github.com/a-ahandani/persianskills) (MIT); the linter is from its `persian-translation` skill, see `bookfa/vendor/NOTICE.txt`.
+
 ## Rules for hand edits
 
 - One paragraph per block, blank line between blocks. `NN.fa.md` must keep the same number of paragraphs as `NN.en.md`.
