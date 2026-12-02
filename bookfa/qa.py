@@ -91,19 +91,24 @@ def orphan_headings(reader, headings, bottom_mm):
         def visit(text, cm, tm, font_dict, font_size):
             if text and text.strip():
                 y = tm[5] * cm[3] + cm[5] if cm else tm[5]
-                spans.append((y, text))
+                size = font_size * abs(tm[3] or 1) * abs((cm[3] if cm else 1) or 1)
+                spans.append((y, text, size))
 
         reader.pages[p - 1].extract_text(visitor_text=visit)
-        body = [(y, t) for y, t in spans if y > floor]
+        body = [(y, t, s) for y, t, s in spans if y > floor]
         if not body:
             continue
+        sizes = sorted(s for _, _, s in body)
+        body_size = sizes[len(sizes) // 2]  # most text on a page is body text
         for title in titles:
             want = nrm(title)
-            ys = [y for y, t in body if len(nrm(t)) >= 3 and (nrm(t) in want or want in nrm(t))]
+            # only large text can be the heading itself; the same words in body text do not count
+            ys = [y for y, t, s in body if s > body_size * 1.15 and len(nrm(t)) >= 3
+                  and (nrm(t) in want or want in nrm(t))]
             if not ys:
                 continue
             low_heading = min(ys)
-            others = [y for y, t in body if y < low_heading - 1 and not (nrm(t) in want)]
+            others = [y for y, t, s in body if y < low_heading - 1]
             if not others:
                 bad.append((title, p))
     return bad
