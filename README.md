@@ -49,6 +49,14 @@ Ideas come from [persianskills](https://github.com/a-ahandani/persianskills) (MI
 
 The editor returns only small replacements (`old` -> `new`) instead of rewriting every paragraph, because writing text is the slow part (about 11 tokens/s on the dense gemma4:31b I first used). A replacement that does not match the text is listed in the report instead of costing another call. Windows run `parallel` at a time. The edit model is `models.editor` (default `gemma4:26b`, a mixture-of-experts model with about 4B active parameters per token; install with `ollama pull gemma4:26b`).
 
+## Polish (stage 5)
+
+The editor only fixes what the model notices, so many rule breaks survived (for example 296 em dashes, 220 «به عنوان», 124 «توسط» in Protocols). Polish finds every break by code (`bookfa/style_fix.py`), sends only those paragraphs to the model with the exact phrases to fix, and applies the small replacements. A replacement is rejected if it does not touch a flagged phrase, changes a number, or removes or adds too many words. Any em dash left is then fixed by code. It works on the current `04_edit` files, so hand edits stay; the old files are kept in `04_edit/before_polish/`. Report: `04_edit/polish_report.md`.
+
+```sh
+./book run mybook --from polish      # polish, then a new PDF
+```
+
 ## Structure (Reader)
 
 The Reader reads the font size and weight of every line in the PDF (`bookfa/headings.py`). Lines larger than the body text, or whole bold lines, are headings. Lines of one heading that the PDF wrapped are joined. Sizes, largest first, give levels: chapter (from the PDF bookmarks), section (`##`), sub-section (`###`). Short bold ALL-CAPS lines such as "SLEEP PROTOCOL" or lines ending in ":" are labels, printed as small lines above a title. The result is saved in `01_extract/headings.json`.

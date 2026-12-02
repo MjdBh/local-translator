@@ -17,13 +17,13 @@ import sys
 import time
 from pathlib import Path
 
-from bookfa.agents import editor, extractor, glossary, translator, typesetter
+from bookfa.agents import editor, extractor, glossary, polish, translator, typesetter
 from bookfa.book import STAGES, Book
 from bookfa.config import CONFIG, ROOT
 from bookfa.llm import model_exists
 
 AGENTS = {"extract": extractor, "glossary": glossary, "translate": translator,
-          "edit": editor, "typeset": typesetter}
+          "edit": editor, "polish": polish, "typeset": typesetter}
 
 REVIEW = {
     "extract": "Check the chapters: {d}/01_extract/chapters/*.en.md\n"
@@ -33,6 +33,7 @@ REVIEW = {
     "translate": "Drafts: {d}/03_translate/*.fa.md (one paragraph per English paragraph).",
     "edit": "Read the reports: {d}/04_edit/*.report.md and fix {d}/04_edit/*.fa.md directly.\n"
             "  Set \"translator_fa\" in 01_extract/book.json for the cover.",
+    "polish": "Before/after counts: {d}/04_edit/polish_report.md (old files in 04_edit/before_polish/).",
     "typeset": "Final PDF: {d}/05_typeset/",
 }
 
@@ -54,7 +55,7 @@ def resolve(name):
 
 
 def run_stage(book, stage, st, **kw):
-    print(f"\n== [{STAGES.index(stage) + 1}/5] {stage} agent: {WHAT[stage]} ==")
+    print(f"\n== [{STAGES.index(stage) + 1}/{len(STAGES)}] {stage} agent: {WHAT[stage]} ==")
     t = time.time()
     AGENTS[stage].run(book, **kw)
     st["done"][stage] = time.strftime("%Y-%m-%d %H:%M")
@@ -103,6 +104,7 @@ WHAT = {
     "glossary": "term list + style brief (gemma4)",
     "translate": "English -> Persian draft (translategemma, gemma4 on retry)",
     "edit": "compare, fix, glossary + typography (gemma4)",
+    "polish": "fix em dashes and machine-Persian phrases in 04_edit (gemma4 + code)",
     "typeset": "Persian PDF (Chrome)",
 }
 
