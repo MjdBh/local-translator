@@ -47,25 +47,31 @@ def match_outline(expected, flat):
     return found
 
 
-def fonts_embedded(reader):
-    """Names of fonts that are not embedded."""
-    bad = set()
-    for page in reader.pages:
+def font_report(reader):
+    """Returns (not embedded font names, {fallback font name: [pages]}).
+
+    Type3 fonts carry their glyphs inside the PDF, so they count as embedded. Any font that is not
+    the book font (Vazirmatn) is a fallback: some character was missing from the book font.
+    """
+    bad, fallback = set(), {}
+    for pno, page in enumerate(reader.pages, 1):
         res = page.get("/Resources")
         fonts = (res.get_object().get("/Font") if res else None) or {}
         for ref in fonts.values():
             f = ref.get_object()
-            descs = []
-            if "/DescendantFonts" in f:
-                descs = [d.get_object() for d in f["/DescendantFonts"]]
-            else:
-                descs = [f]
+            sub = str(f.get("/Subtype", ""))
+            name = str(f.get("/BaseFont", "Type3" if sub == "/Type3" else "?"))
+            if "Vazirmatn" not in name:
+                fallback.setdefault(name.split("+")[-1].lstrip("/"), []).append(pno)
+            if sub == "/Type3":
+                continue
+            descs = [d.get_object() for d in f["/DescendantFonts"]] if "/DescendantFonts" in f else [f]
             for d in descs:
                 fd = d.get("/FontDescriptor")
                 fd = fd.get_object() if fd else {}
                 if not any(k in fd for k in ("/FontFile", "/FontFile2", "/FontFile3")):
                     bad.add(str(d.get("/BaseFont", "?")))
-    return sorted(bad)
+    return sorted(bad), fallback
 
 
 def page_texts(reader, pages):

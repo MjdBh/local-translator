@@ -37,6 +37,14 @@ NUM_UNIT = re.compile(rf"([0-9۰-۹]+(?:[.٫,][0-9۰-۹]+)?)[ \t]+({UNITS})(?![\
 LATIN_RUN = re.compile(r"[A-Za-z][A-Za-z0-9\-/'’.+%°:]*(?:[ \t]+[A-Za-z0-9][A-Za-z0-9\-/'’.+%°:]*)*(?<![.:])")
 
 
+FOREIGN = re.compile(r"[\u0370-\u03ff\u0400-\u04ff\u0900-\u097f\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+")
+
+
+def clean_slips(t):
+    """Characters a model sometimes emits by mistake: Devanagari full stop, zero-width space."""
+    return t.replace("\u0964", ".").replace("\u0965", ".").replace("\u200b", "")
+
+
 def fa_num(n):
     return str(n).translate(FA_DIGITS)
 
@@ -175,7 +183,7 @@ def load_chapters(book, only=None):
         f = book.fa_edited(ch) if book.fa_edited(ch).exists() else book.fa_draft(ch)
         if not f.exists():
             continue
-        fa = [lint.fix(normalize(p)) for p in read_paras(f)]
+        fa = [clean_slips(lint.fix(normalize(p))) for p in read_paras(f)]
         en = read_paras(book.en_file(ch))
         blocks, stats = parse_blocks(fa, en, hmap)
         title = ch["title"]
@@ -524,6 +532,10 @@ def _review_chapter(ch, review):
             i = j
         else:
             i += 1
+    for i, b in enumerate(blocks):
+        for m in FOREIGN.finditer(b["text"]):
+            review.append({"rule": "script.foreign", "location": loc(i), "snippet": b["text"][max(0, m.start() - 20):m.end() + 20],
+                           "suggestion": f"«{m.group(0)}» is not Persian or English (model slip?); fix in 04_edit"})
     if ch["stats"]["level_jumps"]:
         review.append({"rule": "heading.level_skip", "location": f"chapter {ch['id']}", "snippet": "", "suggestion": f"{ch['stats']['level_jumps']} jump(s)"})
     for s in lint.flags(ch["fa_src"]):
@@ -540,8 +552,10 @@ def _qa(pdf, chapters, eff, shift_at, body_first, numbers, seq, blank_pages, pla
     def add(id_, severity, ok, detail=""):
         checks.append({"id": id_, "severity": severity, "ok": bool(ok), "detail": detail})
 
-    bad = qa.fonts_embedded(r)
+    bad, fallback = qa.font_report(r)
     add("fonts_embedded", "error", not bad, ", ".join(bad) or "all fonts embedded")
+    add("fallback_fonts", "warning", not fallback,
+        "; ".join(f"{n} on pages {v[:5]}" for n, v in fallback.items()) or "only Vazirmatn used")
     mb = r.pages[0].mediabox
     got = (round(float(mb.width) / qa.MM, 1), round(float(mb.height) / qa.MM, 1))
     add("trim_size", "error", abs(got[0] - w) < 0.6 and abs(got[1] - h) < 0.6, f"{got[0]}x{got[1]} mm, wanted {w}x{h}")
