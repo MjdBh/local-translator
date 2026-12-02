@@ -58,7 +58,7 @@ def _strip(md):
     return re.sub(r"^(#+|[-•●▪]|\d{1,2}[.)]|>)\s+", "", md).strip()
 
 
-def parse_blocks(fa, en=None, hmap=None):
+def parse_blocks(fa, en=None, hmap=None, heading_fixes=None):
     """Return (blocks, stats). Block kinds: h (level, text), label, p, li (ordered), quote.
 
     With a HeadingMap (recovered from the PDF fonts) headings get real levels, split headings are
@@ -72,6 +72,7 @@ def parse_blocks(fa, en=None, hmap=None):
                          "levels_from_pdf": 0}
     last_level, i, last_num = 0, 0, 0
     want_caption = False
+    merged = None  # (joined English, joined Persian) of a heading the PDF split over 2+ lines
     while i < len(fa):
         para = fa[i]
         e = _strip(en[i]) if en else ""
@@ -105,7 +106,15 @@ def parse_blocks(fa, en=None, hmap=None):
             if j > i and hmap.get(joined_en):
                 stats["merged_headings"] += j - i
                 hit = hmap.get(joined_en)
-                para, e = "## " + joined_fa, joined_en
+                merged = (joined_en, joined_fa)
+                # each line was translated alone, so the pieces repeat or break the meaning:
+                # use the translation of the whole English title when there is one
+                fix = (heading_fixes or {}).get(joined_en)
+                if fix:
+                    stats["headings_retranslated"] = stats.get("headings_retranslated", 0) + 1
+                else:
+                    stats["split_headings_left"] = stats.get("split_headings_left", 0) + 1
+                para, e = "## " + (fix or joined_fa), joined_en
                 m = HEADING.match(para)
                 i = j
         if hit and hit["kind"] in ("label", "opener") and not (m and len(m.group(1)) == 1):
@@ -146,7 +155,11 @@ def parse_blocks(fa, en=None, hmap=None):
             if last_level and level > last_level + 1 and level > 1:
                 stats["level_jumps"] += 1
             last_level, last_num = level, 0
-            blocks.append({"kind": "h", "level": level, "text": text, "en": e, "en_last": e})
+            hb = {"kind": "h", "level": level, "text": text, "en": e, "en_last": e}
+            if merged and merged[0] == e:
+                hb["src"], hb["merged"] = merged[1], True
+                merged = None
+            blocks.append(hb)
             i += 1
             continue
         m = BULLET.match(para) or NUMBERED.match(para)

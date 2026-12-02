@@ -19,6 +19,7 @@ from ..llm import ask_json, model_exists, unload
 from ..progress import Progress
 from ..style_fix import count_phrases, find_phrases, fix_dashes, safe_fix
 from .editor import apply_fixes
+from .. import headfix
 
 SYS = """You are the senior Persian copy-editor of a professional publishing house.
 For each numbered paragraph you get the English source, the Persian text, and a list of PROBLEMS:
@@ -37,8 +38,8 @@ BATCH = 6
 
 def _problems(p):
     probs = [(m, hint) for _, m, hint in find_phrases(p)]
-    if "—" in p:
-        probs.append(("—", "em dash: not Persian punctuation; use a comma, colon, period or parentheses"))
+    if "—" in p or " – " in p:
+        probs.append(("—" if "—" in p else "–", "em dash: not Persian punctuation; use a comma, colon, period or parentheses"))
     return probs
 
 
@@ -63,6 +64,9 @@ def run(book, force=False, only=None, **_):
             en = [""] * len(fa)
         idx = [i for i, p in enumerate(fa) if _problems(p)]
         todo.append((ch, f, en, fa, idx))
+    _, n = headfix.run(book)
+    if n:
+        print(f"  polish: {n} split heading(s) translated as one title -> {headfix.path(book)}")
     if not todo:
         return
     before = count_phrases([p for _, _, _, fa, _ in todo for p in fa])

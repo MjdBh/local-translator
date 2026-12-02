@@ -49,10 +49,11 @@ def count_phrases(paras):
 
 def fix_dashes(text):
     """Remove em dashes, the way a Persian editor would. Returns (text, number of dashes fixed)."""
-    if "—" not in text:
+    # a spaced en dash between words is a sentence dash too; "۱۰–۲۰" (a range) stays
+    t = re.sub(r"(?<![0-9۰-۹])\s+–\s+(?![0-9۰-۹])", "—", text)
+    if "—" not in t:
         return text, 0
-    n = text.count("—")
-    t = text
+    n = t.count("—")
     t = re.sub(r"(?<=[0-9۰-۹])\s*—\s*(?=[0-9۰-۹])", "–", t)                       # 10—20 -> range dash
     t = re.sub(r"^\s*—\s*", "", t)                                                 # dash at the start
     t = re.sub(r"\s*—\s*$", "", t)

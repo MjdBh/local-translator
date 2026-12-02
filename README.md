@@ -85,6 +85,12 @@ A book that was extracted before this change keeps its paragraph files (so trans
 - Pictures: taken from the source PDF (`01_extract/images/`), placed before the paragraph that follows them, in a thin frame; a short line right under the picture becomes the bold caption. Covers, full-page art, icons and repeated ornaments are skipped.
 - Lists: «۱-» and «-» marks.
 
+## Always cleaned (every book)
+
+- Endnote numbers glued into the text ("…عملکرد ما.۱۲ ما…") are removed: the Reader drops them from the English before translation, and the typesetter removes them from older translations (it uses the English to know which numbers are notes; real numbers like ۲۴.۵ or CO2 stay).
+- Spaced en dashes used as sentence dashes ( – ) are fixed like em dashes; ranges such as ۱۰–۲۰ stay.
+- Headings the PDF split over two lines: the Reader joins them before translation. For an older translation, polish translates the whole title once (`04_edit/heading_fixes.json`) and the typesetter uses it.
+
 ## Rules for hand edits
 
 - One paragraph per block, blank line between blocks. `NN.fa.md` must keep the same number of paragraphs as `NN.en.md`.
