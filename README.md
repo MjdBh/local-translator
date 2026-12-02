@@ -76,6 +76,15 @@ A book that was extracted before this change keeps its paragraph files (so trans
 - `review.json` (nothing is changed): nested or dense parentheses, long asides, repeated English terms in parentheses, short lists, mixed list punctuation, long headings, level jumps, unclear half-spaces.
 - Test one part: `./book stage typeset mybook --only 03,04`.
 
+## Book style (from a professional Persian book)
+
+- Header: page number at the outer edge, a bar, then the book title (even pages) or the chapter title (odd pages). No footer. Blank pages stay empty.
+- Chapter opener: «فصل ۱» in digits, title right-aligned, a thin rule, text starts on the same page.
+- Boxes: labels such as WHAT TO DO, KEY POINT, CAUTION open a shaded box (when the section is up to `box_max_chars`). Labels such as HOW IT WORKS and COMMON QUESTIONS become a dark band. Lists: `typeset.box_labels`, `typeset.band_labels`.
+- Bold lead-ins: a short phrase before «:» is bold; questions under COMMON QUESTIONS are bold.
+- Pictures: taken from the source PDF (`01_extract/images/`), placed before the paragraph that follows them, in a thin frame; a short line right under the picture becomes the bold caption. Covers, full-page art, icons and repeated ornaments are skipped.
+- Lists: «۱-» and «-» marks.
+
 ## Rules for hand edits
 
 - One paragraph per block, blank line between blocks. `NN.fa.md` must keep the same number of paragraphs as `NN.en.md`.

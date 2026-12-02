@@ -10,6 +10,7 @@ HEADING = re.compile(r"^(#{1,6})\s+(?:#{1,6}\s+)*(.*)$", re.S)  # "## ## x" (a t
 BULLET = re.compile(r"^[-•●▪]\s+(.*)$", re.S)
 NUMBERED = re.compile(rf"^([{FA_DIGIT}]{{1,2}})[.)]\s+(.*)$", re.S)
 QUOTE = re.compile(r"^>\s+(.*)$", re.S)
+IMAGE = re.compile(r"^!\[(cap)?\]\((.+)\)$")  # picture marker put in by the typesetter
 
 
 def _is_label(en):
@@ -70,9 +71,22 @@ def parse_blocks(fa, en=None, hmap=None):
     blocks, stats = [], {"merged_headings": 0, "labels": 0, "list_items": 0, "level_jumps": 0,
                          "levels_from_pdf": 0}
     last_level, i, last_num = 0, 0, 0
+    want_caption = False
     while i < len(fa):
         para = fa[i]
         e = _strip(en[i]) if en else ""
+        mi = IMAGE.match(para)
+        if mi:
+            blocks.append({"kind": "img", "uri": mi.group(2), "text": "", "src": para})
+            want_caption = bool(mi.group(1))
+            i += 1
+            continue
+        if want_caption:
+            want_caption = False
+            if not HEADING.match(para):
+                blocks.append({"kind": "caption", "text": para})
+                i += 1
+                continue
         m = HEADING.match(para)
         hit = hmap.get(e) if hmap and e else None
         # join a heading that the PDF wrapped onto 2+ lines
@@ -318,7 +332,8 @@ def source_text(fa):
     """The same text taken straight from the paragraph file, markers removed."""
     out = []
     for p in fa:
-        out.append(re.sub(r"^(?:(?:#{1,6}\s+)+|(?:[-•●▪]|[0-9۰-۹٠-٩]{1,2}[.)]|>)\s+)", "", p).strip())
+        out.append(p.strip() if IMAGE.match(p.strip()) else
+                   re.sub(r"^(?:(?:#{1,6}\s+)+|(?:[-•●▪]|[0-9۰-۹٠-٩]{1,2}[.)]|>)\s+)", "", p).strip())
     return "".join(out)
 
 

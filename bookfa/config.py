@@ -32,6 +32,12 @@ DEFAULTS = {
         "toc_max_level": 2,
         "front_titles": ["disclaimer", "dedication", "copyright", "epigraph", "preface", "foreword"],
         "pad_to_multiple_of": 4,
+        "box_labels": ["WHAT TO DO", "WHAT NOT TO DO", "KEY POINT", "CAUTION", "WARNING", "NOTE", "TIP",
+                       "IMPORTANT", "TRY IT", "EXERCISE", "TAKEAWAY"],
+        "band_labels": ["HOW IT WORKS", "COMMON QUESTIONS", "WHATS AHEAD", "SUMMARY", "CHAPTER SUMMARY",
+                        "KEY TAKEAWAYS", "REVIEW", "CHECK YOUR UNDERSTANDING", "IN MY EXPERIENCE"],
+        "box_max_chars": 3000,
+        "caption_pt": 9.5,
     },
     "chrome": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 }
