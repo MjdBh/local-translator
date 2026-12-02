@@ -78,6 +78,32 @@ def inline(text, c):
 
 # ---------------------------------------------------------------- boxes, bands, lead-ins (rules 7-9)
 
+_HEADISH = ('<h2', '<h3', '<div class="kicker"', '<div class="band"')
+
+
+def _keep_together(items):
+    """Wrap a run of kicker/heading/band lines with what follows (a short box or the first short
+    paragraph) so a heading never ends a page alone."""
+    out, i = [], 0
+    while i < len(items):
+        if items[i].startswith(_HEADISH):
+            j = i
+            while j < len(items) and items[j].startswith(_HEADISH):
+                j += 1
+            group = items[i:j]
+            if j < len(items):
+                nxt = items[j]
+                if nxt.startswith('<div class="box short"') or (nxt.startswith("<p") and len(nxt) < 900) \
+                        or nxt.startswith(("<ul", "<ol", "<figure")) and len(nxt) < 1500:
+                    group.append(nxt)
+                    j += 1
+            out.append('<div class="keep">' + "".join(group) + "</div>")
+            i = j
+        else:
+            out.append(items[i])
+            i += 1
+    return out
+
 def _en_key(en):
     return re.sub(r"[^A-Z ]", "", (en or "").upper()).strip()
 
@@ -197,6 +223,8 @@ ol.list, ul.list { list-style: none; margin: ${gap}pt 0 ${gap}pt; padding: 0; te
 p + ol.list, p + ul.list { margin-top: ${gap}pt; }
 .box { background: #eef0f3; border-radius: 1.5mm; padding: 4mm 5mm 3mm; margin: 5mm 0; }
 .box.short { break-inside: avoid; }
+.keep { break-inside: avoid; }
+.keep > p:first-of-type, .keep + p { text-indent: 0; }
 .box .box-title { font-weight: 900; font-size: 12pt; margin-bottom: 2mm; color: ${text}; }
 .box p { text-indent: 0; margin-bottom: 1.5mm; }
 .band { background: #4a4f57; color: #fff; font-weight: 900; font-size: 13pt; padding: 2.2mm 4mm; margin: 7mm 0 4mm;
@@ -304,13 +332,15 @@ class Doc:
         out, i, h_n = [], 0, 0
         blocks = ch["blocks"]
         in_qa = False
-        box_open = False
+        box = []          # items of the open box; a box is emitted as one item when it closes
+
+        def emit(x):
+            (box if box else out).append(x)
 
         def close_box():
-            nonlocal box_open
-            if box_open:
-                out.append("</div>")
-                box_open = False
+            if box:
+                out.append("".join(box) + "</div>")
+                box.clear()
 
         while i < len(blocks):
             b = blocks[i]
@@ -321,7 +351,7 @@ class Doc:
                 key = f"h:{ch['id']}:{h_n}"
                 lvl = 2 if b["level"] <= 2 else 3
                 text = b["text"].rstrip(".،:؛")
-                out.append(f'<h{lvl} id="{key}">{inline(text, self.c)}</h{lvl}>')
+                emit(f'<h{lvl} id="{key}">{inline(text, self.c)}</h{lvl}>')
                 expected.append((key, b["text"].rstrip(".،:؛")))
                 if lvl == 2:
                     self.toc_entries.append((2, key, text, ch["id"]))
@@ -333,21 +363,20 @@ class Doc:
                 size = section_chars(blocks, i)
                 if role == "box" and size <= TS["box_max_chars"]:
                     short = " short" if size <= 1400 else ""
-                    out.append(f'<div class="box{short}"><div class="box-title">{inline(text, self.c)}</div>')
-                    box_open = True
+                    box.append(f'<div class="box{short}"><div class="box-title">{inline(text, self.c)}</div>')
                 elif role in ("box", "band"):
-                    out.append(f'<div class="band">{inline(text, self.c)}</div>')
+                    emit(f'<div class="band">{inline(text, self.c)}</div>')
                 else:
-                    out.append(f'<div class="kicker">{inline(b["text"], self.c)}</div>')
+                    emit(f'<div class="kicker">{inline(b["text"], self.c)}</div>')
             elif b["kind"] == "img":
                 close_box()
                 cap = ""
                 if i + 1 < len(blocks) and blocks[i + 1]["kind"] == "caption":
                     cap = f'<figcaption>{inline(blocks[i + 1]["text"], self.c)}</figcaption>'
                     i += 1
-                out.append(f'<figure><img src="{html.escape(b["uri"])}" alt="">{cap}</figure>')
+                emit(f'<figure><img src="{html.escape(b["uri"])}" alt="">{cap}</figure>')
             elif b["kind"] == "caption":
-                out.append(f'<p class="caption">{inline(b["text"], self.c)}</p>')
+                emit(f'<p class="caption">{inline(b["text"], self.c)}</p>')
             elif b["kind"] == "li":
                 tag = "ol" if b["ordered"] else "ul"
                 items = []
@@ -359,19 +388,19 @@ class Doc:
                     else:
                         items.append(f'<li><span class="num">-</span><div class="body">{lead_in(li["text"], self.c)}</div></li>')
                     i += 1
-                out.append(f'<{tag} class="list">{"".join(items)}</{tag}>')
+                emit(f'<{tag} class="list">{"".join(items)}</{tag}>')
                 continue
             elif b["kind"] == "quote":
-                out.append(f"<blockquote>{inline(b['text'], self.c)}</blockquote>")
+                emit(f"<blockquote>{inline(b['text'], self.c)}</blockquote>")
             else:
                 t = b["text"]
                 if in_qa and is_question(t):
-                    out.append(f'<p class="q">{inline(t, self.c)}</p>')
+                    emit(f'<p class="q">{inline(t, self.c)}</p>')
                 else:
-                    out.append(f"<p>{lead_in(t, self.c)}</p>")
+                    emit(f"<p>{lead_in(t, self.c)}</p>")
             i += 1
         close_box()
-        return "\n".join(out)
+        return "\n".join(_keep_together(out))
 
     def build(self, numbers=None, blanks=(), pad=0):
         """numbers: {heading key: body page number} or None (placeholders). blanks: unit keys that get a blank page first."""
