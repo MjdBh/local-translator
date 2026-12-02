@@ -142,12 +142,12 @@ h3 { font-size: ${h3_size}pt; font-weight: ${h3_weight}; margin: ${h3_before}mm 
 .kicker { font-size: 9pt; font-weight: 700; color: ${accent}; margin: ${h2_before}mm 0 0; letter-spacing: .03em;
   break-after: avoid; text-align: right; }
 .kicker + h2 { margin-top: 1mm; }
-ul, ol { margin: ${gap}pt 0; padding-inline-start: ${hang}mm; text-indent: 0; }
-ul { list-style: none; }
-ul li { position: relative; }
-ul li::before { content: "•"; position: absolute; inset-inline-start: -${hang}mm; color: ${accent}; }
-ol { list-style-type: persian; }
-li { margin: 0 0 ${item_gap}pt; break-inside: avoid; }
+ol.list, ul.list { list-style: none; margin: ${gap}pt 0 ${gap}pt; padding: 0; text-indent: 0; }
+.list li { display: flex; align-items: baseline; gap: 2.2mm; margin: 0 0 ${item_gap}pt; break-inside: avoid; }
+.list li .num { flex: 0 0 auto; min-width: ${hang}mm; text-align: center; color: ${accent}; font-weight: 700; }
+ol.list li .num { font-size: 0.92em; background: #eef2f7; border-radius: 1.2mm; padding: 0 1.2mm; line-height: 1.6; }
+.list li .body { flex: 1; text-align: justify; }
+p + ol.list, p + ul.list { margin-top: ${gap}pt; }
 blockquote { margin: 3mm ${quote_indent}mm; padding-inline-start: 4mm; border-inline-start: 1.5pt solid ${accent};
   font-size: ${quote_size}pt; break-inside: avoid; }
 """)
@@ -167,6 +167,14 @@ def css(width, height, m):
 
 
 # ---------------------------------------------------------------- reading the book
+
+STD_TITLES = {
+    "dedication": "تقدیم به", "disclaimer": "سلب مسئولیت", "introduction": "مقدمه", "preface": "پیشگفتار",
+    "foreword": "پیش‌درآمد", "acknowledgments": "سپاسگزاری", "acknowledgements": "سپاسگزاری",
+    "about the author": "دربارهٔ نویسنده", "notes": "یادداشت‌ها", "index": "نمایه", "epigraph": "سرلوحه",
+    "before you turn the last page": "پیش از ورق زدن آخرین صفحه",
+}
+
 
 def _clean_title(t):
     return re.sub(r"^(فصل|بخش)\s+[^\s:：.\-–—]+\s*[:：.\-–—]\s*", "", t).strip() or t
@@ -189,6 +197,8 @@ def load_chapters(book, only=None):
         title = ch["title"]
         if blocks and blocks[0]["kind"] == "h" and blocks[0]["level"] == 1:
             title = _clean_title(blocks.pop(0)["text"])
+        # a standard Persian title wins over the model's wording; "title_fa" in book.json wins over both
+        title = ch.get("title_fa") or STD_TITLES.get(ch["title"].strip().lower(), title)
         m = re.match(r"^(chapter|part)\s+(\d+|[ivxlcdm]+)\b", ch["title"], re.I)
         label = ""
         if m:
@@ -231,9 +241,14 @@ class Doc:
                 tag = "ol" if b["ordered"] else "ul"
                 items = []
                 while i < len(blocks) and blocks[i]["kind"] == "li" and blocks[i]["ordered"] == b["ordered"]:
-                    items.append(f"<li>{inline(blocks[i]['text'], self.c)}</li>")
+                    li = blocks[i]
+                    if li["ordered"]:  # the number from the book, so a list split by a paragraph keeps counting
+                        items.append(f'<li><span class="num">{fa_num(li.get("num", len(items) + 1))}</span>'
+                                     f'<div class="body">{inline(li["text"], self.c)}</div></li>')
+                    else:
+                        items.append(f'<li><span class="num">•</span><div class="body">{inline(li["text"], self.c)}</div></li>')
                     i += 1
-                out.append(f"<{tag}>{''.join(items)}</{tag}>")
+                out.append(f'<{tag} class="list">{"".join(items)}</{tag}>')
                 continue
             elif b["kind"] == "quote":
                 out.append(f"<blockquote>{inline(b['text'], self.c)}</blockquote>")

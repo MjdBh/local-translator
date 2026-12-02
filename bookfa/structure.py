@@ -69,7 +69,7 @@ def parse_blocks(fa, en=None, hmap=None):
         hmap = None
     blocks, stats = [], {"merged_headings": 0, "labels": 0, "list_items": 0, "level_jumps": 0,
                          "levels_from_pdf": 0}
-    last_level, i = 0, 0
+    last_level, i, last_num = 0, 0, 0
     while i < len(fa):
         para = fa[i]
         e = _strip(en[i]) if en else ""
@@ -124,14 +124,22 @@ def parse_blocks(fa, en=None, hmap=None):
                 continue
             if last_level and level > last_level + 1 and level > 1:
                 stats["level_jumps"] += 1
-            last_level = level
+            last_level, last_num = level, 0
             blocks.append({"kind": "h", "level": level, "text": text, "en": e, "en_last": e})
             i += 1
             continue
         m = BULLET.match(para) or NUMBERED.match(para)
         if m:
-            ordered = bool(NUMBERED.match(para)) and not BULLET.match(para)
-            blocks.append({"kind": "li", "ordered": ordered, "text": m.group(m.lastindex).strip()})
+            if NUMBERED.match(para) and not BULLET.match(para):
+                num = int(_to_ascii(m.group(1)))
+                text, extra = _strip_dup_number(m.group(2).strip(), num)
+                blocks.append({"kind": "li", "ordered": True, "num": num, "text": text, "removed": extra,
+                               "src": m.group(2).strip()})
+                last_num = num
+                if extra:
+                    stats["duplicate_numbers"] = stats.get("duplicate_numbers", 0) + 1
+            else:
+                blocks.append({"kind": "li", "ordered": False, "text": m.group(1).strip(), "removed": ""})
             stats["list_items"] += 1
             i += 1
             continue
@@ -140,14 +148,51 @@ def parse_blocks(fa, en=None, hmap=None):
             blocks.append({"kind": "quote", "text": m.group(1).strip()})
             i += 1
             continue
+        # the next list item glued to the end of a paragraph: "... بود. ۴. اگر ..."
+        if last_num:
+            nxt = last_num + 1
+            g = re.search(rf"(?<=[.!?؟»)])\s+((?:{nxt}|{_to_fa(nxt)})[.)])\s+", para)
+            if g:
+                head, tail = para[:g.start()].strip(), para[g.end():].strip()
+                if head:
+                    blocks.append({"kind": "p", "text": head})
+                text, extra = _strip_dup_number(tail, nxt)
+                blocks.append({"kind": "li", "ordered": True, "num": nxt, "text": text,
+                               "removed": g.group(1) + extra, "src": g.group(1) + tail})
+                last_num = nxt
+                stats["split_list_items"] = stats.get("split_list_items", 0) + 1
+                stats["list_items"] += 1
+                i += 1
+                continue
         blocks.append({"kind": "p", "text": para})
         i += 1
     return blocks, stats
 
 
+FA_DIGITS_MAP = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+ASCII_MAP = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+
+def _to_fa(n):
+    return str(n).translate(FA_DIGITS_MAP)
+
+
+def _to_ascii(s):
+    return s.translate(ASCII_MAP)
+
+
+def _strip_dup_number(text, num):
+    """'«۶. متن' or '۵. متن' or '۹ متن' at the start of item 6/5/9 is the source's own number,
+    printed twice by the e-book. Returns (text without it, the removed characters)."""
+    m = re.match(rf"^([«\"“(]?)\s*(?:{num}|{_to_fa(num)})(?:[.)]|\s)\s*", text)
+    if not m:
+        return text, ""
+    return m.group(1) + text[m.end():], text[len(m.group(1)):m.end()]
+
+
 def plain_text(blocks):
-    """All text of the blocks, for the 'content unchanged' check."""
-    return "".join(b["text"] for b in blocks)
+    """All text of the blocks, for the 'content unchanged' check (removed list numbers put back)."""
+    return "".join(b.get("src", b["text"]) for b in blocks)
 
 
 def source_text(fa):
