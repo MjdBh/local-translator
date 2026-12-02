@@ -53,6 +53,10 @@ def run(book, force=False, only=None, **_):
         if not f.exists():
             print(f"  polish: {ch['id']} not edited yet, skipped")
             continue
+        mark = f.with_suffix(".polished")
+        if not force and mark.exists() and mark.stat().st_mtime >= f.stat().st_mtime:
+            print(f"  polish: {ch['id']} already polished (use --force to redo)")
+            continue
         en, fa = read_paras(book.en_file(ch)), read_paras(f)
         if len(en) != len(fa):
             print(f"  polish: {ch['id']} paragraph count differs from English, using Persian only")
@@ -101,7 +105,11 @@ def run(book, force=False, only=None, **_):
                 prog.call_start(label)
                 prog.count("model calls")
                 try:
-                    data = ask_json(model, SYS, user) or {}
+                    data = ask_json(model, SYS, user, max_tokens=1500) or {}
+                except Exception as ex:  # a stuck or failed call: skip this batch, keep going
+                    prog.count("failed calls")
+                    prog.note(f"  ! {label}: model call failed, batch skipped ({str(ex)[:80]})")
+                    return batch, {}, True  # not cached: it is tried again next run
                 finally:
                     prog.call_end(label)
                 with lock:
@@ -140,6 +148,7 @@ def run(book, force=False, only=None, **_):
             dashes += n
         prog.count("dashes by code", dashes)
         write_paras(f, new)
+        f.with_suffix(".polished").write_text("done\n")
         changed = sum(1 for a, b in zip(fa, new) if a != b)
         report.append((ch, changed, unmatched, rejected))
         prog.chapter_done(ch["id"], f"{changed} paragraphs changed")

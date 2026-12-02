@@ -9,6 +9,8 @@ DEFAULTS = {
         "general": "gemma4:26b",             # glossary, fallback translator
         "editor": "gemma4:26b",              # edit stage; MoE, ~4B active per token = much faster
     },
+    "call_timeout_sec": 900,   # one model call; a stuck call is retried, then skipped
+    "json_max_tokens": 3000,   # longest answer for glossary / edit / polish calls
     "parallel": 2,  # model calls at once; Ollama must allow it (OLLAMA_NUM_PARALLEL=2)
     "translate_batch_chars": 1200,
     "edit_window_paragraphs": 6,
