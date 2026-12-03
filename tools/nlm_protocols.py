@@ -3,7 +3,8 @@
 Run it in your own Terminal (it needs your Google sign-in):
 
     nlm login
-    python3 tools/nlm_protocols.py protociols
+    python3 tools/nlm_protocols.py protociols                  # create + download
+    python3 tools/nlm_protocols.py protociols --download-only  # only fetch what is ready
 
 For each books/<book>/06_protocols/NN.md it creates one notebook, adds the file as the only source,
 asks for a slide deck and a report in Persian (steps only, no reasoning), waits, and downloads them to
@@ -43,20 +44,64 @@ def need_auth(out):
     return "Authentication" in out and ("expired" in out or "Error" in out)
 
 
+def artifacts(nb):
+    """[(type, id, status)] from `nlm studio status --json`, read loosely (field names vary by version)."""
+    code, out = nlm("studio", "status", nb, "--json", timeout=180)
+    if code != 0:
+        return []
+    starts = [i for i in (out.find("{"), out.find("[")) if i >= 0]
+    try:
+        data = json.loads(out[min(starts):]) if starts else None
+    except Exception:
+        return []
+    found = []
+
+    def walk(x):
+        if isinstance(x, dict):
+            aid = x.get("artifact_id") or x.get("id")
+            typ = str(x.get("type") or x.get("artifact_type") or x.get("kind") or "").lower()
+            st = str(x.get("status") or x.get("state") or "").lower()
+            if aid and typ:
+                found.append((typ, str(aid), st))
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+
+    walk(data)
+    return found
+
+
 def wait_download(kind, nb, path, minutes=30):
-    """Try the download until the artifact is ready."""
+    """Try the download until the artifact is ready. Prints why it is not ready yet."""
     end = time.time() + minutes * 60
+    want = "slide" if kind == "slide-deck" else "report"
+    last = ""
     while time.time() < end:
-        code, out = nlm("download", kind, nb, "--output", str(path), "--no-progress", timeout=600)
+        ids = [a for a in artifacts(nb) if want in a[0]]
+        failed = [a for a in ids if "fail" in a[2] or "error" in a[2]]
+        ready = [a for a in ids if any(w in a[2] for w in ("complete", "done", "ready", "success"))]
+        if failed and not ready:
+            print(f"    NotebookLM says the {want} failed ({failed[-1][2]}). Start it again in NotebookLM.")
+            return False
+        args = ["download", kind, nb, "--output", str(path), "--no-progress"]
+        if ready:
+            args += ["--id", ready[-1][1]]
+        code, out = nlm(*args, timeout=600)
         if code == 0 and path.exists() and path.stat().st_size > 0:
             return True
         if need_auth(out):
             sys.exit("Sign-in expired. Run: nlm login   then run this script again.")
+        msg = out.strip().splitlines()[-1][:160] if out.strip() else ""
+        if msg and msg != last:
+            print(f"    not ready yet: {msg}")
+            last = msg
         time.sleep(30)
     return False
 
 
-def main(book="protociols"):
+def main(book="protociols", download_only=False):
     src = ROOT / "books" / book / "06_protocols"
     out = src / "notebooklm"
     out.mkdir(exist_ok=True)
@@ -68,7 +113,7 @@ def main(book="protociols"):
         sys.exit("NotebookLM sign-in is not working. Run: nlm login   then run this script again.\n" + o[-400:])
 
     files = sorted(f for f in src.glob("[0-9][0-9].md"))
-    for f in files:
+    for f in ([] if download_only else files):
         cid = f.stem
         title = f.read_text(encoding="utf-8").splitlines()[0].lstrip("# ").strip()
         st = state.setdefault(cid, {})
@@ -116,7 +161,11 @@ def main(book="protociols"):
                 ok = wait_download(kind, nb, path)
                 print(f"  {name}: {'saved' if ok else 'not ready after 30 min, run the script again later'}")
     print(f"\nDone. Files: {out}")
+    # merge everything into one slide deck and one report (uses the project's Python for its libraries)
+    py = ROOT / ".venv" / "bin" / "python"
+    subprocess.run([str(py) if py.exists() else sys.executable, str(ROOT / "tools" / "merge_protocols.py"), book])
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:2])
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    main(args[0] if args else "protociols", download_only="--download-only" in sys.argv)
