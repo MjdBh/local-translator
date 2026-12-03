@@ -8,6 +8,7 @@
   ./book stage translate mybook --only 03 --force
   ./book status mybook
   ./book lint mybook                       # Persian style flags (linter) -> lint.md
+  ./book audio mybook                      # audio book (tiny-ava, offline)
   ./book check
 """
 import argparse
@@ -17,13 +18,13 @@ import sys
 import time
 from pathlib import Path
 
-from bookfa.agents import editor, extractor, glossary, translator, typesetter
+from bookfa.agents import editor, extractor, glossary, polish, translator, typesetter
 from bookfa.book import STAGES, Book
 from bookfa.config import CONFIG, ROOT
 from bookfa.llm import model_exists
 
 AGENTS = {"extract": extractor, "glossary": glossary, "translate": translator,
-          "edit": editor, "typeset": typesetter}
+          "edit": editor, "polish": polish, "typeset": typesetter}
 
 REVIEW = {
     "extract": "Check the chapters: {d}/01_extract/chapters/*.en.md\n"
@@ -33,6 +34,7 @@ REVIEW = {
     "translate": "Drafts: {d}/03_translate/*.fa.md (one paragraph per English paragraph).",
     "edit": "Read the reports: {d}/04_edit/*.report.md and fix {d}/04_edit/*.fa.md directly.\n"
             "  Set \"translator_fa\" in 01_extract/book.json for the cover.",
+    "polish": "Before/after counts: {d}/04_edit/polish_report.md (old files in 04_edit/before_polish/).",
     "typeset": "Final PDF: {d}/05_typeset/",
 }
 
@@ -54,7 +56,7 @@ def resolve(name):
 
 
 def run_stage(book, stage, st, **kw):
-    print(f"\n== [{STAGES.index(stage) + 1}/5] {stage} agent: {WHAT[stage]} ==")
+    print(f"\n== [{STAGES.index(stage) + 1}/{len(STAGES)}] {stage} agent: {WHAT[stage]} ==")
     t = time.time()
     AGENTS[stage].run(book, **kw)
     st["done"][stage] = time.strftime("%Y-%m-%d %H:%M")
@@ -103,6 +105,7 @@ WHAT = {
     "glossary": "term list + style brief (gemma4)",
     "translate": "English -> Persian draft (translategemma, gemma4 on retry)",
     "edit": "compare, fix, glossary + typography (gemma4)",
+    "polish": "fix em dashes and machine-Persian phrases in 04_edit (gemma4 + code)",
     "typeset": "Persian PDF (Chrome)",
 }
 
@@ -200,6 +203,12 @@ def main():
     sp.add_argument("--watch", action="store_true", help="refresh every 3 s (Ctrl-C to stop)")
     sub.add_parser("check")
     sub.add_parser("lint").add_argument("target")
+    ap_audio = sub.add_parser("audio", help="audio book with tiny-ava (MP3 per chapter + M4B)")
+    ap_audio.add_argument("target")
+    ap_audio.add_argument("--voice", default="mana", choices=["mana", "parisa"])
+    ap_audio.add_argument("--speed", type=float, default=1.0)
+    ap_audio.add_argument("--only", type=lambda s: s.split(","))
+    ap_audio.add_argument("--force", action="store_true")
     a = ap.parse_args()
 
     if a.cmd == "check":
@@ -215,6 +224,9 @@ def main():
     elif a.cmd == "stage":
         book = resolve(a.target)
         run_stage(book, a.stage, load_state(book), force=a.force, only=a.only)
+    elif a.cmd == "audio":
+        from bookfa import audiobook
+        audiobook.run(resolve(a.target), force=a.force, only=a.only, voice=a.voice, speed=a.speed)
     elif a.cmd == "lint":
         cmd_lint(resolve(a.target))
     elif a.cmd == "status":
