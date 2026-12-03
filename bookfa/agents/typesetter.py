@@ -25,7 +25,8 @@ from .. import lint, qa
 from ..book import read_paras
 from ..config import CONFIG, ROOT
 from ..persian import FA_DIGITS, normalize
-from .. import headings
+from .. import headfix, headings, images, notes
+from ..style_fix import fix_dashes
 from ..structure import HeadingMap, norm, parse_blocks, plain_text, source_text
 
 TS = CONFIG["typeset"]
@@ -55,7 +56,7 @@ def ordinal(n):
 
 class Counter:
     def __init__(self):
-        self.nbsp = self.latin = 0
+        self.nbsp = self.latin = self.lead = 0
 
 
 def inline(text, c):
@@ -73,6 +74,78 @@ def inline(text, c):
     parts = re.split(r"(<[^>]+>)", t)
     parts = [p if p.startswith("<") else LATIN_RUN.sub(latin, p) for p in parts]
     return "".join(parts)
+
+
+
+# ---------------------------------------------------------------- boxes, bands, lead-ins (rules 7-9)
+
+_HEADISH = ('<h2', '<h3', '<div class="kicker"', '<div class="band"')
+
+
+def _keep_together(items):
+    """Wrap a run of kicker/heading/band lines with what follows (a short box or the first short
+    paragraph) so a heading never ends a page alone."""
+    out, i = [], 0
+    while i < len(items):
+        if items[i].startswith(_HEADISH):
+            j = i
+            while j < len(items) and items[j].startswith(_HEADISH):
+                j += 1
+            group = items[i:j]
+            if j < len(items):
+                nxt = items[j]
+                if nxt.startswith('<div class="box short"') or (nxt.startswith("<p") and len(nxt) < 900) \
+                        or nxt.startswith(("<ul", "<ol", "<figure")) and len(nxt) < 1500:
+                    group.append(nxt)
+                    j += 1
+            out.append('<div class="keep">' + "".join(group) + "</div>")
+            i = j
+        else:
+            out.append(items[i])
+            i += 1
+    return out
+
+def _en_key(en):
+    return re.sub(r"[^A-Z ]", "", (en or "").upper()).strip()
+
+
+def label_role(en):
+    k = _en_key(en)
+    if any(k.startswith(x) for x in TS["box_labels"]):
+        return "box"
+    if any(k.startswith(x) for x in TS["band_labels"]):
+        return "band"
+    return "kicker"
+
+
+def is_qa(en):
+    return "QUESTION" in _en_key(en)
+
+
+def section_chars(blocks, i):
+    n = 0
+    for b in blocks[i + 1:]:
+        if b["kind"] in ("h", "label", "img"):
+            break
+        n += len(b.get("text", ""))
+    return n
+
+
+def is_question(t):
+    t = t.strip()
+    return len(t) < 300 and t.endswith(("؟", "?"))
+
+
+LEAD = re.compile(r"^([^:：.؟!«»()\[\]\n]{2,70}?)\s*[:：]\s+(?=\S)")
+
+
+def lead_in(text, c):
+    """'حالت متمرکز: ...' -> bold lead-in. Only short lead-ins (up to 8 words) with real text after."""
+    m = LEAD.match(text)
+    if m and len(m.group(1).split()) <= 8 and len(text) - m.end() > 15:
+        c.lead += 1
+        return f'<strong class="lead">{inline(m.group(0).rstrip(), c)}</strong> {inline(text[m.end():], c)}'
+    return inline(text, c)
 
 
 # ---------------------------------------------------------------- geometry and CSS
@@ -119,7 +192,8 @@ body { margin: 0; font-family: V, sans-serif; font-size: ${body}pt; line-height:
 .titlepage .tr { font-size: 11pt; margin-top: 4mm; color: #444; }
 .copyright { break-before: page; font-size: 9pt; line-height: 1.9; color: #444; padding-top: 140mm; text-align: right; }
 .copyright div { margin: 0; }
-.front-sec h1 { font-size: 20pt; font-weight: 700; text-align: center; margin: 40mm 0 8mm; }
+.front-sec h1 { font-size: 20pt; font-weight: 900; text-align: right; margin: 6mm 0 7mm; padding-bottom: 5mm;
+  border-bottom: 0.8pt solid ${rule}; }
 .front-sec p { text-indent: ${indent}mm; }
 .toc h1 { font-size: 20pt; font-weight: 700; text-align: center; margin: 0 0 10mm; }
 .toc ol { list-style: none; padding: 0; margin: 0; }
@@ -129,10 +203,10 @@ body { margin: 0; font-family: V, sans-serif; font-size: ${body}pt; line-height:
 .toc li a { color: inherit; text-decoration: none; }
 .toc li .n { color: ${accent}; min-width: 16mm; font-weight: 500; font-size: 9.5pt; }
 .toc li .dots { flex: 1; border-bottom: 1px dotted #999; margin: 0 2mm; transform: translateY(-1mm); }
-.chapter-head { text-align: center; padding-top: ${h1_before}mm; margin-bottom: ${h1_after}mm; break-after: avoid; }
-.chapter-head .n { font-size: 11pt; color: ${accent}; font-weight: 500; letter-spacing: .04em; }
-.chapter-head h1 { font-size: ${h1_size}pt; font-weight: ${h1_weight}; line-height: 1.5; margin: 3mm 0 0; }
-.chapter-head .rule { width: 18mm; height: 1.5pt; background: #c9a227; margin: 7mm auto 0; }
+.chapter-head { text-align: right; padding-top: 6mm; margin-bottom: 7mm; break-after: avoid; }
+.chapter-head .n { font-size: 15pt; font-weight: 700; color: ${accent}; }
+.chapter-head h1 { font-size: ${h1_size}pt; font-weight: ${h1_weight}; line-height: 1.45; margin: 4mm 0 0; }
+.chapter-head .rule { width: 100%; height: 0; border-top: 0.8pt solid ${rule}; margin: 5mm 0 0; }
 p { margin: 0; text-indent: ${indent}mm; orphans: 2; widows: 2; }
 .chapter-head + p, h2 + p, h3 + p, .kicker + p, ul + p, ol + p, blockquote + p { text-indent: 0; }
 h2 { font-size: ${h2_size}pt; font-weight: ${h2_weight}; margin: ${h2_before}mm 0 ${h2_after}mm; line-height: 1.6;
@@ -145,9 +219,25 @@ h3 { font-size: ${h3_size}pt; font-weight: ${h3_weight}; margin: ${h3_before}mm 
 ol.list, ul.list { list-style: none; margin: ${gap}pt 0 ${gap}pt; padding: 0; text-indent: 0; }
 .list li { display: flex; align-items: baseline; gap: 2.2mm; margin: 0 0 ${item_gap}pt; break-inside: avoid; }
 .list li .num { flex: 0 0 auto; min-width: ${hang}mm; text-align: center; color: ${accent}; font-weight: 700; }
-ol.list li .num { font-size: 0.92em; background: #eef2f7; border-radius: 1.2mm; padding: 0 1.2mm; line-height: 1.6; }
+.list li .num { min-width: 5mm; text-align: right; font-weight: 700; color: ${text}; }
 .list li .body { flex: 1; text-align: justify; }
 p + ol.list, p + ul.list { margin-top: ${gap}pt; }
+.box { background: #eef0f3; border-radius: 1.5mm; padding: 4mm 5mm 3mm; margin: 5mm 0; }
+.box.short { break-inside: avoid; }
+.keep { break-inside: avoid; }
+.keep > p:first-of-type, .keep + p { text-indent: 0; }
+.box .box-title { font-weight: 900; font-size: 12pt; margin-bottom: 2mm; color: ${text}; }
+.box p { text-indent: 0; margin-bottom: 1.5mm; }
+.band { background: #4a4f57; color: #fff; font-weight: 900; font-size: 13pt; padding: 2.2mm 4mm; margin: 7mm 0 4mm;
+  break-after: avoid; break-inside: avoid; }
+.band + p, .box-title + p { text-indent: 0; }
+p.q { font-weight: 700; text-indent: 0; margin-top: 3mm; break-after: avoid; }
+p.q + p { text-indent: 0; }
+strong.lead { font-weight: 700; }
+figure { margin: 5mm 0; padding: 3mm; border: 0.6pt solid #b9bec6; text-align: center; break-inside: avoid; }
+figure img { max-width: 100%; max-height: 120mm; }
+figure figcaption, p.caption { font-size: ${caption}pt; font-weight: 700; margin-top: 2.5mm; text-indent: 0; text-align: center; }
+figure + p { text-indent: 0; }
 blockquote { margin: 3mm ${quote_indent}mm; padding-inline-start: 4mm; border-inline-start: 1.5pt solid ${accent};
   font-size: ${quote_size}pt; break-inside: avoid; }
 """)
@@ -158,11 +248,12 @@ def css(width, height, m):
     return CSS.substitute(
         fonts=(ROOT / "fonts").as_uri(), w=width, h=height, top=m["top"], bottom=m["bottom"],
         inner=m["inner"], outer=m["outer"], body=TS["body"]["size_pt"], leading=TS["body"]["leading"],
-        text=TS["colors"]["text"], accent=TS["colors"]["accent"], indent=TS["first_line_indent_mm"],
+        text=TS["colors"]["text"], accent=TS["colors"]["accent"], rule=TS["colors"]["rule"],
+        indent=TS["first_line_indent_mm"],
         h1_size=h1["size_pt"], h1_weight=h1["weight"], h1_before=h1["before_mm"], h1_after=h1["after_mm"],
         h2_size=h2["size_pt"], h2_weight=h2["weight"], h2_before=h2["before_mm"], h2_after=h2["after_mm"],
         h3_size=h3["size_pt"], h3_weight=h3["weight"], h3_before=h3["before_mm"], h3_after=h3["after_mm"],
-        hang=ls["hanging_mm"], gap=ls["block_gap_pt"], item_gap=ls["item_gap_pt"],
+        caption=TS.get("caption_pt", 9.5), hang=ls["hanging_mm"], gap=ls["block_gap_pt"], item_gap=ls["item_gap_pt"],
         quote_indent=TS["quote"]["indent_mm"], quote_size=TS["quote"]["size_pt"])
 
 
@@ -187,13 +278,33 @@ def load_chapters(book, only=None):
     except Exception as ex:  # no PDF fonts usable: fall back to simple rules
         print(f"  typeset: ! heading recovery failed ({ex}); using simple rules")
         hmap = None
-    for ch in book.chapters(only):
+    try:
+        pics = images.load(book)
+    except Exception as ex:
+        print(f"  typeset: ! pictures skipped ({ex})")
+        pics = []
+    fixes = headfix.load(book)
+    todo = [ch for ch in book.chapters(only)]
+    where = images.anchors(pics, [(ch, read_paras(book.en_file(ch))) for ch in todo]) if pics else {}
+    for ch in todo:
         f = book.fa_edited(ch) if book.fa_edited(ch).exists() else book.fa_draft(ch)
         if not f.exists():
             continue
-        fa = [clean_slips(lint.fix(normalize(p))) for p in read_paras(f)]
+        fa = [fix_dashes(clean_slips(lint.fix(normalize(p))))[0] for p in read_paras(f)]
         en = read_paras(book.en_file(ch))
-        blocks, stats = parse_blocks(fa, en, hmap)
+        note_nums = 0
+        if len(fa) == len(en):  # endnote numbers glued into the text: the Notes are not in this book
+            for k, (e, p) in enumerate(zip(en, fa)):
+                fa[k], r = notes.strip_fa(p, notes.en_refs(e))
+                note_nums += r
+        if len(fa) == len(en):
+            for idx, img, cap in sorted(where.get(ch["id"], []), key=lambda x: -x[0]):
+                uri = (book.dir("extract") / "images" / img["file"]).as_uri()
+                marker = f"![{'cap' if cap else ''}]({uri})"
+                idx = max(idx, 1 if fa and fa[0].startswith("# ") else 0)
+                fa.insert(idx, marker)
+                en.insert(idx, marker)
+        blocks, stats = parse_blocks(fa, en, hmap, fixes)
         title = ch["title"]
         if blocks and blocks[0]["kind"] == "h" and blocks[0]["level"] == 1:
             title = _clean_title(blocks.pop(0)["text"])
@@ -204,10 +315,11 @@ def load_chapters(book, only=None):
         if m:
             numbered += 1
             n = int(m.group(2)) if m.group(2).isdigit() else numbered
-            label = ("فصل " if m.group(1).lower() == "chapter" else "بخش ") + ordinal(n)
+            label = ("فصل " if m.group(1).lower() == "chapter" else "بخش ") + fa_num(n)
         chapters.append({"id": ch["id"], "en_title": ch["title"], "title": title, "label": label,
                          "short": ch.get("short_title_fa") or title, "blocks": blocks, "stats": stats,
-                         "fa_src": fa, "front": ch["title"].strip().lower() in TS["front_titles"]})
+                         "fa_src": fa, "front": ch["title"].strip().lower() in TS["front_titles"],
+                         "note_nums": note_nums})
     return chapters
 
 
@@ -222,40 +334,81 @@ class Doc:
         self.toc_entries = []   # (level, key, text, chapter_id)
 
     def render_blocks(self, ch, expected):
+        """Blocks -> HTML. Labels such as WHAT TO DO open a shaded box (rule 7), labels such as
+        COMMON QUESTIONS become a dark band (rule 8), short lead-ins and questions are bold (rule 9),
+        images are framed with a bold caption (rule 10)."""
         out, i, h_n = [], 0, 0
         blocks = ch["blocks"]
+        in_qa = False
+        box = []          # items of the open box; a box is emitted as one item when it closes
+
+        def emit(x):
+            (box if box else out).append(x)
+
+        def close_box():
+            if box:
+                out.append("".join(box) + "</div>")
+                box.clear()
+
         while i < len(blocks):
             b = blocks[i]
             if b["kind"] == "h":
+                close_box()
+                in_qa = False
                 h_n += 1
                 key = f"h:{ch['id']}:{h_n}"
                 lvl = 2 if b["level"] <= 2 else 3
                 text = b["text"].rstrip(".،:؛")
-                out.append(f'<h{lvl} id="{key}">{inline(text, self.c)}</h{lvl}>')
+                emit(f'<h{lvl} id="{key}">{inline(text, self.c)}</h{lvl}>')
                 expected.append((key, b["text"].rstrip(".،:؛")))
                 if lvl == 2:
                     self.toc_entries.append((2, key, text, ch["id"]))
             elif b["kind"] == "label":
-                out.append(f'<div class="kicker">{inline(b["text"], self.c)}</div>')
+                close_box()
+                role = label_role(b.get("en", ""))
+                text = b["text"].rstrip(":：").strip()
+                in_qa = role == "band" and is_qa(b.get("en", ""))
+                size = section_chars(blocks, i)
+                if role == "box" and size <= TS["box_max_chars"]:
+                    short = " short" if size <= 1400 else ""
+                    box.append(f'<div class="box{short}"><div class="box-title">{inline(text, self.c)}</div>')
+                elif role in ("box", "band"):
+                    emit(f'<div class="band">{inline(text, self.c)}</div>')
+                else:
+                    emit(f'<div class="kicker">{inline(b["text"], self.c)}</div>')
+            elif b["kind"] == "img":
+                close_box()
+                cap = ""
+                if i + 1 < len(blocks) and blocks[i + 1]["kind"] == "caption":
+                    cap = f'<figcaption>{inline(blocks[i + 1]["text"], self.c)}</figcaption>'
+                    i += 1
+                emit(f'<figure><img src="{html.escape(b["uri"])}" alt="">{cap}</figure>')
+            elif b["kind"] == "caption":
+                emit(f'<p class="caption">{inline(b["text"], self.c)}</p>')
             elif b["kind"] == "li":
                 tag = "ol" if b["ordered"] else "ul"
                 items = []
                 while i < len(blocks) and blocks[i]["kind"] == "li" and blocks[i]["ordered"] == b["ordered"]:
                     li = blocks[i]
                     if li["ordered"]:  # the number from the book, so a list split by a paragraph keeps counting
-                        items.append(f'<li><span class="num">{fa_num(li.get("num", len(items) + 1))}</span>'
-                                     f'<div class="body">{inline(li["text"], self.c)}</div></li>')
+                        items.append(f'<li><span class="num">{fa_num(li.get("num", len(items) + 1))}-</span>'
+                                     f'<div class="body">{lead_in(li["text"], self.c)}</div></li>')
                     else:
-                        items.append(f'<li><span class="num">•</span><div class="body">{inline(li["text"], self.c)}</div></li>')
+                        items.append(f'<li><span class="num">-</span><div class="body">{lead_in(li["text"], self.c)}</div></li>')
                     i += 1
-                out.append(f'<{tag} class="list">{"".join(items)}</{tag}>')
+                emit(f'<{tag} class="list">{"".join(items)}</{tag}>')
                 continue
             elif b["kind"] == "quote":
-                out.append(f"<blockquote>{inline(b['text'], self.c)}</blockquote>")
+                emit(f"<blockquote>{inline(b['text'], self.c)}</blockquote>")
             else:
-                out.append(f"<p>{inline(b['text'], self.c)}</p>")
+                t = b["text"]
+                if in_qa and is_question(t):
+                    emit(f'<p class="q">{inline(t, self.c)}</p>')
+                else:
+                    emit(f"<p>{lead_in(t, self.c)}</p>")
             i += 1
-        return "\n".join(out)
+        close_box()
+        return "\n".join(_keep_together(out))
 
     def build(self, numbers=None, blanks=(), pad=0):
         """numbers: {heading key: body page number} or None (placeholders). blanks: unit keys that get a blank page first."""
@@ -358,33 +511,35 @@ def _chrome(html_file, pdf_file):
 
 
 def _overlay_html(n_pages, plan, title):
-    """One page-sized div per PDF page; header and page number only where plan says so."""
+    """One page-sized div per PDF page. Header: page number at the outer edge, a bar, then the
+    book title (even pages) or the chapter title (odd pages). No footer."""
     w, h, m = geometry()
     acc, size = TS["colors"]["accent"], TS["header"]["size_pt"]
-    rule = TS["colors"]["rule"]
     pages = []
     for p in range(1, n_pages + 1):
         info = plan.get(p)
         if not info:
             pages.append('<div class="pg"></div>')
             continue
-        recto = p % 2 == 1
-        left, right = (m["outer"], m["inner"]) if recto else (m["inner"], m["outer"])
-        num_side = f"left:{m['outer']}mm" if recto else f"right:{m['outer']}mm"
-        head = info["header"]
-        pages.append(
-            f'<div class="pg"><div class="hd" style="left:{left}mm;right:{right}mm">{html.escape(head)}</div>'
-            f'<div class="rl" style="left:{left}mm;right:{right}mm"></div>'
-            f'<div class="nm" style="{num_side}">{fa_num(info["number"])}</div></div>')
+        odd = p % 2 == 1          # odd pages are left-hand pages: outer edge on the left
+        left, right = (m["outer"], m["inner"]) if odd else (m["inner"], m["outer"])
+        num, text = fa_num(info["number"]), html.escape(info["header"])
+        # RTL text: "title|7" puts 7 at the far left; "6|title" puts 6 at the far right
+        row = (f'<span class="t">{text}</span><span class="bar">|</span><span class="n">{num}</span>' if odd
+               else f'<span class="n">{num}</span><span class="bar">|</span><span class="t">{text}</span>')
+        align = "left" if odd else "right"
+        pages.append(f'<div class="pg"><div class="hd" style="left:{left}mm;right:{right}mm;text-align:{align}">'
+                     f'{row}</div></div>')
     return (f'<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><style>'
             f'@font-face {{ font-family: V; src: url("{(ROOT / "fonts" / "Vazirmatn-Regular.ttf").as_uri()}"); font-weight: 400; }}'
+            f'@font-face {{ font-family: V; src: url("{(ROOT / "fonts" / "Vazirmatn-Bold.ttf").as_uri()}"); font-weight: 700; }}'
             f'@page {{ size: {w}mm {h}mm; margin: 0; }} html {{ direction: rtl; }} body {{ margin: 0; font-family: V; }}'
             f'.pg {{ position: relative; width: {w}mm; height: calc({h}mm - 0.3mm); overflow: hidden; }}'
             f'.pg + .pg {{ break-before: page; }}'
-            f'.hd {{ position: absolute; top: {m["top"] - 11}mm; text-align: center; font-size: {size}pt; color: {acc};'
+            f'.hd {{ position: absolute; top: {m["top"] - 11}mm; font-size: {size}pt; color: {TS["colors"]["text"]};'
             f' white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}'
-            f'.rl {{ position: absolute; top: {m["top"] - 5.5}mm; height: 0; border-top: 0.6pt solid {rule}; }}'
-            f'.nm {{ position: absolute; bottom: {m["bottom"] - 12}mm; font-size: 10pt; color: {TS["colors"]["text"]}; }}'
+            f'.hd .n {{ font-weight: 700; font-size: {size + 1}pt; color: {acc}; }}'
+            f'.hd .bar {{ margin: 0 1.6mm; color: {acc}; }}'
             f'</style></head><body>{"".join(pages)}</body></html>')
 
 
@@ -461,7 +616,7 @@ def run(book, only=None, **_):
     start_pages = {pg for pg, _ in chapter_pages}
     plan = {}
     for p in range(body_first, total + 1):
-        if p in blank_pages or p in start_pages:
+        if p in blank_pages:
             continue
         ch = [x for pg, x in chapter_pages if pg <= p][-1]
         plan[p] = {"header": meta.get("title_fa") or meta["title"] if p % 2 == 0 else ch["short"],
@@ -606,6 +761,14 @@ def _qa(pdf, chapters, eff, shift_at, body_first, numbers, seq, blank_pages, pla
             diffs.append(ch["id"])
     add("text_diff", "error", not diffs, f"differs in chapters {diffs}" if diffs else "block text equals source text")
     add("images_in_margins", "error", True, "no images in this book yet")
+    left = sum(ch["stats"].get("split_headings_left", 0) for ch in chapters)
+    add("split_headings", "warning", left == 0,
+        f"{left} heading(s) still made of pieces translated line by line; run ./book stage polish <book>"
+        if left else f"{sum(ch['stats'].get('headings_retranslated', 0) for ch in chapters)} split headings use a whole-title translation")
+    add("dashes", "warning", not any("—" in p for ch in chapters for p in ch["fa_src"]),
+        "em dashes left in the text" if any("—" in p for ch in chapters for p in ch["fa_src"]) else "no em dashes")
+    add("note_numbers_removed", "warning", True,
+        f"{sum(ch.get('note_nums', 0) for ch in chapters)} endnote numbers removed from the text")
     add("mixed_dir_punct", "warning", True, f"{c.latin} latin run(s) isolated with dir=ltr, {c.nbsp} number+unit joins")
     return {"pages": len(r.pages), "trim_mm": [w, h], "body_first_page": body_first,
             "blank_pages": sorted(blank_pages), "checks": checks}

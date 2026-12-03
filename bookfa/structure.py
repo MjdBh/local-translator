@@ -10,6 +10,7 @@ HEADING = re.compile(r"^(#{1,6})\s+(?:#{1,6}\s+)*(.*)$", re.S)  # "## ## x" (a t
 BULLET = re.compile(r"^[-•●▪]\s+(.*)$", re.S)
 NUMBERED = re.compile(rf"^([{FA_DIGIT}]{{1,2}})[.)]\s+(.*)$", re.S)
 QUOTE = re.compile(r"^>\s+(.*)$", re.S)
+IMAGE = re.compile(r"^!\[(cap)?\]\((.+)\)$")  # picture marker put in by the typesetter
 
 
 def _is_label(en):
@@ -57,7 +58,7 @@ def _strip(md):
     return re.sub(r"^(#+|[-•●▪]|\d{1,2}[.)]|>)\s+", "", md).strip()
 
 
-def parse_blocks(fa, en=None, hmap=None):
+def parse_blocks(fa, en=None, hmap=None, heading_fixes=None):
     """Return (blocks, stats). Block kinds: h (level, text), label, p, li (ordered), quote.
 
     With a HeadingMap (recovered from the PDF fonts) headings get real levels, split headings are
@@ -70,20 +71,37 @@ def parse_blocks(fa, en=None, hmap=None):
     blocks, stats = [], {"merged_headings": 0, "labels": 0, "list_items": 0, "level_jumps": 0,
                          "levels_from_pdf": 0}
     last_level, i, last_num = 0, 0, 0
+    want_caption = False
+    merged = None  # (joined English, joined Persian) of a heading the PDF split over 2+ lines
     while i < len(fa):
         para = fa[i]
         e = _strip(en[i]) if en else ""
+        mi = IMAGE.match(para)
+        if mi:
+            blocks.append({"kind": "img", "uri": mi.group(2), "text": "", "src": para})
+            want_caption = bool(mi.group(1))
+            i += 1
+            continue
+        if want_caption:
+            want_caption = False
+            if not HEADING.match(para):
+                blocks.append({"kind": "caption", "text": para})
+                i += 1
+                continue
         m = HEADING.match(para)
+        e = EN_TODO.sub("", e) if e else e   # "Title WHAT TO DO:" -> "Title" (the label is added below)
         hit = hmap.get(e) if hmap and e else None
-        # join a heading that the PDF wrapped onto 2+ lines
+        # join a heading that the PDF wrapped onto 2+ lines (the last line may be a plain paragraph)
         if hmap and m and not hit and hmap.is_prefix(e):
             j, joined_en, joined_fa = i, e, m.group(2).strip()
-            while j + 1 < len(fa) and HEADING.match(fa[j + 1]):
-                nxt_en = _strip(en[j + 1])
+            while j + 1 < len(fa):
+                nxt_h = HEADING.match(fa[j + 1])
+                nxt_en = EN_TODO.sub("", _strip(en[j + 1]))
                 cand = joined_en + " " + nxt_en
-                if hmap.get(cand) or hmap.is_prefix(cand):
+                if nxt_h and (hmap.get(cand) or hmap.is_prefix(cand)) or (not nxt_h and hmap.get(cand)):
                     j += 1
-                    joined_en, joined_fa = cand, joined_fa + " " + HEADING.match(fa[j]).group(2).strip()
+                    joined_en = cand
+                    joined_fa += " " + (nxt_h.group(2).strip() if nxt_h else fa[j].strip())
                     if hmap.get(cand):
                         break
                 else:
@@ -91,7 +109,15 @@ def parse_blocks(fa, en=None, hmap=None):
             if j > i and hmap.get(joined_en):
                 stats["merged_headings"] += j - i
                 hit = hmap.get(joined_en)
-                para, e = "## " + joined_fa, joined_en
+                merged = (joined_en, joined_fa)
+                # each line was translated alone, so the pieces repeat or break the meaning:
+                # use the translation of the whole English title when there is one
+                fix = (heading_fixes or {}).get(joined_en)
+                if fix:
+                    stats["headings_retranslated"] = stats.get("headings_retranslated", 0) + 1
+                else:
+                    stats["split_headings_left"] = stats.get("split_headings_left", 0) + 1
+                para, e = "## " + (fix or joined_fa), joined_en
                 m = HEADING.match(para)
                 i = j
         if hit and hit["kind"] in ("label", "opener") and not (m and len(m.group(1)) == 1):
@@ -132,7 +158,22 @@ def parse_blocks(fa, en=None, hmap=None):
             if last_level and level > last_level + 1 and level > 1:
                 stats["level_jumps"] += 1
             last_level, last_num = level, 0
-            blocks.append({"kind": "h", "level": level, "text": text, "en": e, "en_last": e})
+            todo = TODO_FA.search(text) if level >= 2 else None
+            if todo:
+                text = text[:todo.start()].strip().rstrip(":،")
+            elif level >= 2 and merged and merged[0] == e:
+                todo = TODO_FA.search(merged[1])  # the label sat in the last piece of a split title
+            hb = {"kind": "h", "level": level, "text": text, "en": e, "en_last": e}
+            if merged and merged[0] == e:
+                hb["src"], hb["merged"] = merged[1], True
+                merged = None
+            elif todo:
+                hb["src"] = (m.group(2) if m else para) if not (merged and merged[0] == e) else hb.get("src", "")
+            blocks.append(hb)
+            if todo:
+                neg = "نباید" in todo.group(1)
+                blocks.append({"kind": "label", "text": "چه نباید کرد" if neg else "چه باید کرد",
+                               "en": "WHAT NOT TO DO:" if neg else "WHAT TO DO:", "src": ""})
             i += 1
             continue
         m = BULLET.match(para) or NUMBERED.match(para)
@@ -173,6 +214,61 @@ def parse_blocks(fa, en=None, hmap=None):
             blocks.append({"kind": "quote", "text": m.group(1).strip()})
             i += 1
             continue
+        # a protocol start glued to the end of a paragraph by the old Reader:
+        # EN "... windshields do neither. SLEEP PROTOCOL View Sunlight ... WHAT TO DO:"
+        # FA "... انجام نمی‌دهند. **پروتکل خواب:** تماشای نور ... **چه باید کرد:**"
+        pm = PROTO_EN.search(e) if e else None
+        fm = PROTO_FA.search(para) if pm else None
+        if fm:
+            head = para[:fm.start()].strip()
+            if head:
+                blocks.append({"kind": "p", "text": head, "src": para[:fm.start()]})
+            kicker = fm.group("kick").strip()
+            title = re.sub(r"\*+", "", fm.group("title")).strip().rstrip(".:،")
+            blocks.append({"kind": "label", "text": kicker, "en": pm.group(1).strip(), "src": para[fm.start():]})
+            blocks.append({"kind": "h", "level": 2, "text": title, "en": pm.group(2).strip(), "en_last": "",
+                           "src": ""})
+            if fm.group("todo"):
+                neg = "نباید" in fm.group("todo")
+                blocks.append({"kind": "label", "text": "چه نباید کرد" if neg else "چه باید کرد",
+                               "en": "WHAT NOT TO DO:" if neg else "WHAT TO DO:", "src": ""})
+            stats["protocol_starts_split"] = stats.get("protocol_starts_split", 0) + 1
+            last_level, last_num = 2, 0
+            i += 1
+            continue
+        # a protocol start in the middle of a paragraph: "... PROTOCOL A Tip Sheet for ... Some people ..."
+        if e and not fm and PROTO_MID_EN.search(e):
+            fm = PROTO_MID_FA.search(para)
+            if fm and hmap:
+                # the English title is a heading in the PDF: use it to know how long the Persian title is
+                after = e[PROTO_MID_EN.search(e).end() - 1:]
+                words = after.split()
+                en_title = next((" ".join(words[:k]) for k in range(min(len(words), 25), 1, -1)
+                                 if (hmap.get(" ".join(words[:k])) or {}).get("kind") == "h"), "")
+                small = {"a", "an", "the", "for", "of", "to", "and", "in", "on", "at", "with", "your", "or", "by"}
+                n = sum(1 for w in en_title.split() if w.lower() not in small)
+                tail = (fm.group("title") + " " + fm.group("rest")).split()
+                if en_title and n and len(tail) > n:
+                    fm = {"kick": fm.group("kick"), "title": " ".join(tail[:n]), "rest": " ".join(tail[n:]),
+                          "start": fm.start()}
+                else:
+                    fm = {"kick": fm.group("kick"), "title": fm.group("title"), "rest": fm.group("rest"),
+                          "start": fm.start()}
+            elif fm:
+                fm = {"kick": fm.group("kick"), "title": fm.group("title"), "rest": fm.group("rest"), "start": fm.start()}
+            if fm:
+                head = para[:fm["start"]].strip()
+                if head:
+                    blocks.append({"kind": "p", "text": head, "src": para[:fm["start"]]})
+                blocks.append({"kind": "label", "text": fm["kick"].strip(),
+                               "en": PROTO_MID_EN.search(e).group(1), "src": para[fm["start"]:]})
+                blocks.append({"kind": "h", "level": 2, "text": re.sub(r"\*+", "", fm["title"]).strip().rstrip(".:،"),
+                               "en": "", "en_last": "", "src": ""})
+                blocks.append({"kind": "p", "text": fm["rest"].strip(), "src": ""})
+                stats["protocol_starts_split"] = stats.get("protocol_starts_split", 0) + 1
+                last_level, last_num = 2, 0
+                i += 1
+                continue
         # a dosage list glued into one paragraph: "تیانین. مقدار مصرف: ... گابا. مقدار مصرف: ..."
         if _is_dosage(e, para):
             parts = _split_dosage(para)
@@ -230,6 +326,15 @@ def _to_ascii(s):
     return s.translate(ASCII_MAP)
 
 
+TODO_WORDS = r"(چه باید کرد|چه نباید کرد|کارهایی که نباید انجام دهید|کارهایی که باید انجام دهید)"
+TODO_FA = re.compile(r"[:：،.]?\s*\**\s*" + TODO_WORDS + r"\s*[:：؟?]?\**\s*$")
+EN_TODO = re.compile(r"(?<=\S)\s+WHAT (?:NOT )?TO DO:\s*$")
+PROTO_EN = re.compile(r"(?:^|[.!?”)\d]\s+)((?:[A-Z]+ ){1,3}PROTOCOL)\s+(.+?)(?:\s+WHAT TO DO:)?\s*$")
+PROTO_FA = re.compile(r"(?:^|\s)\**(?P<kick>(?:دستورالعمل|پروتکل)[^:：*.\n]{1,40})[:：]\**\s*(?P<title>[^\n]{4,220}?)"
+                      r"\s*(?P<todo>\**" + TODO_WORDS + r"\s*[:：]?\**)?\s*$")
+PROTO_MID_EN = re.compile(r"[.!?”)\d]\s+((?:[A-Z]+ ){1,3}PROTOCOL)\s+[A-Z]")
+PROTO_MID_FA = re.compile(r"(?:^|\s)\**(?P<kick>پروتکل[^:：*.\n]{1,40})[:：]\**\s*(?P<title>[^.!؟\n]{4,200}[.!؟]?)\s+(?P<rest>\S.*)$",
+                          re.S)
 DOSE_FA = re.compile(r"(?:مقدار مصرف|دوز مصرف|دوز|میزان مصرف)\s*:")
 DOSE_FIRST_EN = re.compile(r"^\d[\d,.–\- ]*\s?(?:mg|g|mcg|µg|IU)\b")
 
@@ -318,7 +423,8 @@ def source_text(fa):
     """The same text taken straight from the paragraph file, markers removed."""
     out = []
     for p in fa:
-        out.append(re.sub(r"^(?:(?:#{1,6}\s+)+|(?:[-•●▪]|[0-9۰-۹٠-٩]{1,2}[.)]|>)\s+)", "", p).strip())
+        out.append(p.strip() if IMAGE.match(p.strip()) else
+                   re.sub(r"^(?:(?:#{1,6}\s+)+|(?:[-•●▪]|[0-9۰-۹٠-٩]{1,2}[.)]|>)\s+)", "", p).strip())
     return "".join(out)
 
 

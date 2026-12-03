@@ -9,6 +9,8 @@ DEFAULTS = {
         "general": "gemma4:26b",             # glossary, fallback translator
         "editor": "gemma4:26b",              # edit stage; MoE, ~4B active per token = much faster
     },
+    "call_timeout_sec": 900,   # one model call; a stuck call is retried, then skipped
+    "json_max_tokens": 3000,   # longest answer for glossary / edit / polish calls
     "parallel": 2,  # model calls at once; Ollama must allow it (OLLAMA_NUM_PARALLEL=2)
     "translate_batch_chars": 1200,
     "edit_window_paragraphs": 6,
@@ -32,6 +34,12 @@ DEFAULTS = {
         "toc_max_level": 2,
         "front_titles": ["disclaimer", "dedication", "copyright", "epigraph", "preface", "foreword"],
         "pad_to_multiple_of": 4,
+        "box_labels": ["WHAT TO DO", "WHAT NOT TO DO", "KEY POINT", "CAUTION", "WARNING", "NOTE", "TIP",
+                       "IMPORTANT", "TRY IT", "EXERCISE", "TAKEAWAY"],
+        "band_labels": ["HOW IT WORKS", "COMMON QUESTIONS", "WHATS AHEAD", "SUMMARY", "CHAPTER SUMMARY",
+                        "KEY TAKEAWAYS", "REVIEW", "CHECK YOUR UNDERSTANDING", "IN MY EXPERIENCE"],
+        "box_max_chars": 3000,
+        "caption_pt": 9.5,
     },
     "chrome": "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 }

@@ -19,6 +19,7 @@ from ..llm import ask_json, model_exists, unload
 from ..progress import Progress
 from ..style_fix import count_phrases, find_phrases, fix_dashes, safe_fix
 from .editor import apply_fixes
+from .. import headfix
 
 SYS = """You are the senior Persian copy-editor of a professional publishing house.
 For each numbered paragraph you get the English source, the Persian text, and a list of PROBLEMS:
@@ -37,8 +38,8 @@ BATCH = 6
 
 def _problems(p):
     probs = [(m, hint) for _, m, hint in find_phrases(p)]
-    if "—" in p:
-        probs.append(("—", "em dash: not Persian punctuation; use a comma, colon, period or parentheses"))
+    if "—" in p or " – " in p:
+        probs.append(("—" if "—" in p else "–", "em dash: not Persian punctuation; use a comma, colon, period or parentheses"))
     return probs
 
 
@@ -53,12 +54,19 @@ def run(book, force=False, only=None, **_):
         if not f.exists():
             print(f"  polish: {ch['id']} not edited yet, skipped")
             continue
+        mark = f.with_suffix(".polished")
+        if not force and mark.exists() and mark.stat().st_mtime >= f.stat().st_mtime:
+            print(f"  polish: {ch['id']} already polished (use --force to redo)")
+            continue
         en, fa = read_paras(book.en_file(ch)), read_paras(f)
         if len(en) != len(fa):
             print(f"  polish: {ch['id']} paragraph count differs from English, using Persian only")
             en = [""] * len(fa)
         idx = [i for i, p in enumerate(fa) if _problems(p)]
         todo.append((ch, f, en, fa, idx))
+    _, n = headfix.run(book)
+    if n:
+        print(f"  polish: {n} split heading(s) translated as one title -> {headfix.path(book)}")
     if not todo:
         return
     before = count_phrases([p for _, _, _, fa, _ in todo for p in fa])
@@ -101,7 +109,11 @@ def run(book, force=False, only=None, **_):
                 prog.call_start(label)
                 prog.count("model calls")
                 try:
-                    data = ask_json(model, SYS, user) or {}
+                    data = ask_json(model, SYS, user, max_tokens=1500) or {}
+                except Exception as ex:  # a stuck or failed call: skip this batch, keep going
+                    prog.count("failed calls")
+                    prog.note(f"  ! {label}: model call failed, batch skipped ({str(ex)[:80]})")
+                    return batch, {}, True  # not cached: it is tried again next run
                 finally:
                     prog.call_end(label)
                 with lock:
@@ -140,6 +152,7 @@ def run(book, force=False, only=None, **_):
             dashes += n
         prog.count("dashes by code", dashes)
         write_paras(f, new)
+        f.with_suffix(".polished").write_text("done\n")
         changed = sum(1 for a, b in zip(fa, new) if a != b)
         report.append((ch, changed, unmatched, rejected))
         prog.chapter_done(ch["id"], f"{changed} paragraphs changed")
