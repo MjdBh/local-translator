@@ -29,21 +29,28 @@ def _post(path, body, timeout=1800):
         return json.loads(r.read())
 
 
-def chat(model, messages, json_mode=False, temperature=0.2, num_ctx=8192, retries=3):
+def chat(model, messages, json_mode=False, temperature=0.2, num_ctx=8192, retries=3, max_tokens=None,
+         timeout=None):
+    """max_tokens stops an answer that loops forever (seen: one call ran 30 min and failed);
+    timeout bounds one try (default: config "call_timeout_sec")."""
+    opts = {"temperature": temperature, "num_ctx": num_ctx, "repeat_penalty": 1.08}
+    if max_tokens:
+        opts["num_predict"] = int(max_tokens)
     body = {
         "model": model,
         "messages": messages,
         "stream": False,
         "think": False,
         "keep_alive": "20m",
-        "options": {"temperature": temperature, "num_ctx": num_ctx},
+        "options": opts,
     }
+    timeout = timeout or int(CONFIG.get("call_timeout_sec", 900))
     if json_mode:
         body["format"] = "json"
     last = None
     for attempt in range(retries):
         try:
-            return _post("/api/chat", body)["message"]["content"].strip()
+            return _post("/api/chat", body, timeout=timeout)["message"]["content"].strip()
         except urllib.error.HTTPError as e:
             msg = e.read().decode(errors="ignore")
             if "think" in msg and "think" in body:  # model has no thinking switch
@@ -56,11 +63,12 @@ def chat(model, messages, json_mode=False, temperature=0.2, num_ctx=8192, retrie
     raise RuntimeError(f"Ollama call failed ({model}): {last}")
 
 
-def ask_json(model, system, user, num_ctx=16384, temperature=0.2):
+def ask_json(model, system, user, num_ctx=16384, temperature=0.2, max_tokens=None):
     """Chat and parse a JSON object from the answer."""
+    max_tokens = max_tokens or int(CONFIG.get("json_max_tokens", 3000))
     for _ in range(2):
         out = chat(model, [{"role": "system", "content": system}, {"role": "user", "content": user}],
-                   json_mode=True, num_ctx=num_ctx, temperature=temperature)
+                   json_mode=True, num_ctx=num_ctx, temperature=temperature, max_tokens=max_tokens)
         data = parse_json(out)
         if data is not None:
             return data
@@ -79,6 +87,14 @@ def parse_json(text):
             except Exception:
                 return None
     return None
+
+
+def unload(model):
+    """Ask Ollama to drop a model from memory now."""
+    try:
+        _post("/api/generate", {"model": model, "keep_alive": 0}, timeout=60)
+    except Exception:
+        pass
 
 
 def model_exists(model):
