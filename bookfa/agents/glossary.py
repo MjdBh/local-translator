@@ -26,6 +26,9 @@ Return JSON: {"terms":[{"en":"exact candidate","fa":"Persian","type":"name|term|
 STYLE_SYS = """You are a Persian publishing editor. Read the opening of an English book and write a translation brief.
 Return JSON: {"title_fa":"Persian title for the book","author_fa":"author name in Persian script, or empty string if unknown",
 "genre":"...","audience":"...","tone":"...",
+"narration":"register of the narration, e.g. formal written Persian",
+"dialogue":"how speech and quotes should sound (spoken forms or written forms) and why",
+"address":"default for you: «شما» or «تو», and when it changes",
 "rules":["6-10 concrete rules for the Persian translation: register (formal written Persian), sentence length,
 how to treat names, numbers, quotations, footnotes, and anything specific to this book"]}"""
 
@@ -122,7 +125,8 @@ def run(book, force=False, **_):
         rules = "\n".join(f"- {r}" for r in s.get("rules", []))
         book.style_file.write_text(
             f"# Translation brief\n\nBook: {meta['title']} / {meta['title_fa']}\n"
-            f"Genre: {s.get('genre','')}\nAudience: {s.get('audience','')}\nTone: {s.get('tone','')}\n\n"
+            f"Genre: {s.get('genre','')}\nAudience: {s.get('audience','')}\nTone: {s.get('tone','')}\n"
+            f"Narration: {s.get('narration','')}\nDialogue: {s.get('dialogue','')}\nAddress: {s.get('address','')}\n\n"
             f"## Rules\n{rules}\n", encoding="utf-8")
         print("  glossary: style brief written")
 

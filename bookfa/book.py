@@ -7,9 +7,9 @@ from pathlib import Path
 
 from .config import ROOT
 
-STAGES = ["extract", "glossary", "translate", "edit", "typeset"]
+STAGES = ["extract", "glossary", "translate", "edit", "polish", "typeset"]
 DIRS = {"extract": "01_extract", "glossary": "02_glossary", "translate": "03_translate",
-        "edit": "04_edit", "typeset": "05_typeset"}
+        "edit": "04_edit", "polish": "04_edit", "typeset": "05_typeset"}
 
 
 def slugify(name):

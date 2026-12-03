@@ -36,7 +36,11 @@ def strip_headers_footers(pages):
     return out
 
 
-def to_paragraphs(text):
+def _hkey(s):
+    return re.sub(r"[^a-z0-9]", "", s.lower())
+
+
+def to_paragraphs(text, hindex=None):
     lines = text.split("\n")
     lens = [len(l.strip()) for l in lines if len(l.strip()) > 25]
     typical = median(lens) if lens else 60
@@ -48,10 +52,31 @@ def to_paragraphs(text):
             paras.append(re.sub(r"\s+", " ", cur).strip())
         cur = ""
 
+    pending = None  # heading being collected across lines: [entry, text, remaining part keys]
     for raw in lines:
         s = raw.strip()
         if not s:
             flush()
+            continue
+        k = _hkey(s)
+        if pending:
+            entry, acc, rest = pending
+            if rest and k == rest[0]:
+                pending = [entry, acc + " " + s, rest[1:]]
+                if len(rest) == 1:
+                    paras.append(_mark(entry) + pending[1])
+                    pending = None
+                continue
+            paras.append(_mark(entry) + acc)  # heading ended early
+            pending = None
+        hit = hindex.get(k) if hindex else None
+        if hit and len(s) < 150:
+            flush()
+            parts = [_hkey(x) for x in (hit.get("parts") or [s])][1:]
+            if parts:
+                pending = [hit, s, parts]
+            else:
+                paras.append(_mark(hit) + s)
             continue
         # a short stand-alone line with no end punctuation is a heading
         if (not cur and len(s) < min(80, typical * 0.6) and s[:1].isupper()
@@ -64,8 +89,16 @@ def to_paragraphs(text):
             cur = (cur + " " + s) if cur else s
         if len(s) < typical * 0.75 and re.search(r"[.!?:\"”’)]$", s):
             flush()
+    if pending:
+        paras.append(_mark(pending[0]) + pending[1])
     flush()
     return paras
+
+
+def _mark(entry):
+    if entry.get("kind") == "h" and entry.get("level", 0) >= 1:
+        return "#" * min(3, max(2, entry["level"])) + " "
+    return "## "  # labels: the typesetter shows them as small kicker lines
 
 
 def _outline_chapters(reader):
@@ -121,6 +154,13 @@ def run(book, force=False, **_):
     marks = sorted({p: t for t, p in marks}.items())  # unique start pages
     if marks[0][0] > 0:
         marks.insert(0, (0, "Front matter"))
+    hfound = hinfo = hindex = None
+    try:
+        from .. import headings
+        hfound, hinfo = headings.recover(book.pdf, [t for _, t in marks])
+        hindex = headings.line_index(hfound)
+    except Exception as ex:
+        print(f"  extract: ! heading recovery skipped: {ex}")
     chap_dir = out / "chapters"
     chap_dir.mkdir(exist_ok=True)
     chapters = []
@@ -128,7 +168,10 @@ def run(book, force=False, **_):
         end = marks[idx + 1][0] if idx + 1 < len(marks) else n
         if end <= start:
             continue
-        paras = to_paragraphs("\n".join(pages[start:end]))
+        paras = to_paragraphs("\n".join(pages[start:end]), hindex)
+        if CONFIG.get("strip_note_numbers", True):  # "...performance.1 We" -> "...performance. We"
+            from ..notes import strip_en
+            paras = [p if p.startswith("#") else strip_en(p) for p in paras]
         if not paras:
             continue
         cid = f"{len(chapters):02d}"
@@ -155,6 +198,15 @@ def run(book, force=False, **_):
         "chapters": chapters,
     }
     book.save_meta(meta)
+    try:
+        if hfound is None:
+            raise RuntimeError("no fonts")
+        h = headings.save(book, [c["title"] for c in chapters], hfound, hinfo)["headings"]
+        lv = {n: sum(1 for x in h if x["kind"] == "h" and x["level"] == n) for n in (1, 2, 3)}
+        print(f"  extract: headings from PDF fonts: {lv[2]} level-2, {lv[3]} level-3, "
+              f"{sum(1 for x in h if x['kind'] == 'label')} labels -> headings.json")
+    except Exception as ex:
+        print(f"  extract: ! heading recovery skipped: {ex}")
     kept = [c for c in chapters if not c["skip"]]
     print(f"  extract: {n} pages -> {len(chapters)} sections by {method}, "
           f"{len(kept)} to translate, {sum(c['chars'] for c in kept):,} chars")
