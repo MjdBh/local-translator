@@ -25,7 +25,8 @@ from .. import lint, qa
 from ..book import read_paras
 from ..config import CONFIG, ROOT
 from ..persian import FA_DIGITS, normalize
-from .. import headings, images
+from .. import headfix, headings, images, notes
+from ..style_fix import fix_dashes
 from ..structure import HeadingMap, norm, parse_blocks, plain_text, source_text
 
 TS = CONFIG["typeset"]
@@ -282,14 +283,20 @@ def load_chapters(book, only=None):
     except Exception as ex:
         print(f"  typeset: ! pictures skipped ({ex})")
         pics = []
+    fixes = headfix.load(book)
     todo = [ch for ch in book.chapters(only)]
     where = images.anchors(pics, [(ch, read_paras(book.en_file(ch))) for ch in todo]) if pics else {}
     for ch in todo:
         f = book.fa_edited(ch) if book.fa_edited(ch).exists() else book.fa_draft(ch)
         if not f.exists():
             continue
-        fa = [clean_slips(lint.fix(normalize(p))) for p in read_paras(f)]
+        fa = [fix_dashes(clean_slips(lint.fix(normalize(p))))[0] for p in read_paras(f)]
         en = read_paras(book.en_file(ch))
+        note_nums = 0
+        if len(fa) == len(en):  # endnote numbers glued into the text: the Notes are not in this book
+            for k, (e, p) in enumerate(zip(en, fa)):
+                fa[k], r = notes.strip_fa(p, notes.en_refs(e))
+                note_nums += r
         if len(fa) == len(en):
             for idx, img, cap in sorted(where.get(ch["id"], []), key=lambda x: -x[0]):
                 uri = (book.dir("extract") / "images" / img["file"]).as_uri()
@@ -297,7 +304,7 @@ def load_chapters(book, only=None):
                 idx = max(idx, 1 if fa and fa[0].startswith("# ") else 0)
                 fa.insert(idx, marker)
                 en.insert(idx, marker)
-        blocks, stats = parse_blocks(fa, en, hmap)
+        blocks, stats = parse_blocks(fa, en, hmap, fixes)
         title = ch["title"]
         if blocks and blocks[0]["kind"] == "h" and blocks[0]["level"] == 1:
             title = _clean_title(blocks.pop(0)["text"])
@@ -311,7 +318,8 @@ def load_chapters(book, only=None):
             label = ("فصل " if m.group(1).lower() == "chapter" else "بخش ") + fa_num(n)
         chapters.append({"id": ch["id"], "en_title": ch["title"], "title": title, "label": label,
                          "short": ch.get("short_title_fa") or title, "blocks": blocks, "stats": stats,
-                         "fa_src": fa, "front": ch["title"].strip().lower() in TS["front_titles"]})
+                         "fa_src": fa, "front": ch["title"].strip().lower() in TS["front_titles"],
+                         "note_nums": note_nums})
     return chapters
 
 
@@ -753,6 +761,14 @@ def _qa(pdf, chapters, eff, shift_at, body_first, numbers, seq, blank_pages, pla
             diffs.append(ch["id"])
     add("text_diff", "error", not diffs, f"differs in chapters {diffs}" if diffs else "block text equals source text")
     add("images_in_margins", "error", True, "no images in this book yet")
+    left = sum(ch["stats"].get("split_headings_left", 0) for ch in chapters)
+    add("split_headings", "warning", left == 0,
+        f"{left} heading(s) still made of pieces translated line by line; run ./book stage polish <book>"
+        if left else f"{sum(ch['stats'].get('headings_retranslated', 0) for ch in chapters)} split headings use a whole-title translation")
+    add("dashes", "warning", not any("—" in p for ch in chapters for p in ch["fa_src"]),
+        "em dashes left in the text" if any("—" in p for ch in chapters for p in ch["fa_src"]) else "no em dashes")
+    add("note_numbers_removed", "warning", True,
+        f"{sum(ch.get('note_nums', 0) for ch in chapters)} endnote numbers removed from the text")
     add("mixed_dir_punct", "warning", True, f"{c.latin} latin run(s) isolated with dir=ltr, {c.nbsp} number+unit joins")
     return {"pages": len(r.pages), "trim_mm": [w, h], "body_first_page": body_first,
             "blank_pages": sorted(blank_pages), "checks": checks}
