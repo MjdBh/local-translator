@@ -44,58 +44,29 @@ def need_auth(out):
     return "Authentication" in out and ("expired" in out or "Error" in out)
 
 
-def artifacts(nb):
-    """[(type, id, status)] from `nlm studio status --json`, read loosely (field names vary by version)."""
-    code, out = nlm("studio", "status", nb, "--json", timeout=180)
-    if code != 0:
-        return []
-    starts = [i for i in (out.find("{"), out.find("[")) if i >= 0]
-    try:
-        data = json.loads(out[min(starts):]) if starts else None
-    except Exception:
-        return []
-    found = []
-
-    def walk(x):
-        if isinstance(x, dict):
-            aid = x.get("artifact_id") or x.get("id")
-            typ = str(x.get("type") or x.get("artifact_type") or x.get("kind") or "").lower()
-            st = str(x.get("status") or x.get("state") or "").lower()
-            if aid and typ:
-                found.append((typ, str(aid), st))
-            for v in x.values():
-                walk(v)
-        elif isinstance(x, list):
-            for v in x:
-                walk(v)
-
-    walk(data)
-    return found
-
-
 def wait_download(kind, nb, path, minutes=30):
-    """Try the download until the artifact is ready. Prints why it is not ready yet."""
+    """Download one artifact, retrying while NotebookLM still builds it.
+
+    `nlm download report` has no --no-progress option (only slide-deck has it), and the artifact id is
+    left out so nlm takes the finished one itself.
+    """
     end = time.time() + minutes * 60
-    want = "slide" if kind == "slide-deck" else "report"
     last = ""
     while time.time() < end:
-        ids = [a for a in artifacts(nb) if want in a[0]]
-        failed = [a for a in ids if "fail" in a[2] or "error" in a[2]]
-        ready = [a for a in ids if any(w in a[2] for w in ("complete", "done", "ready", "success"))]
-        if failed and not ready:
-            print(f"    NotebookLM says the {want} failed ({failed[-1][2]}). Start it again in NotebookLM.")
-            return False
-        args = ["download", kind, nb, "--output", str(path), "--no-progress"]
-        if ready:
-            args += ["--id", ready[-1][1]]
+        args = ["download", kind, nb, "--output", str(path)]
+        if kind == "slide-deck":
+            args.append("--no-progress")
         code, out = nlm(*args, timeout=600)
         if code == 0 and path.exists() and path.stat().st_size > 0:
             return True
         if need_auth(out):
             sys.exit("Sign-in expired. Run: nlm login   then run this script again.")
-        msg = out.strip().splitlines()[-1][:160] if out.strip() else ""
-        if msg and msg != last:
-            print(f"    not ready yet: {msg}")
+        msg = " ".join(out.split())[-200:]
+        if "not ready" not in msg.lower():  # a real error: retrying will not help
+            print(f"    download failed: {msg}")
+            return False
+        if msg != last:
+            print(f"    NotebookLM is still making it, waiting ... ({msg})")
             last = msg
         time.sleep(30)
     return False
