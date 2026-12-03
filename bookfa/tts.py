@@ -23,6 +23,8 @@ MODEL_DIR = ROOT / "models" / "tiny-ava"
 SAMPLE_RATE = 24000
 PEAK = 0.99
 VOICES = ["parisa", "voa_man", "mana", "en_f2"]
+DEFAULT_FIXED = {"پروتکل", "پروتئین", "ملاتونین", "کورتیزول", "دوپامین", "سروتونین", "آدرنالین", "نوراپی‌نفرین",
+                 "کافئین", "مکمل", "متابولیسم", "هورمون", "نورون", "ریتم", "استرس", "مدیتیشن", "کالری"}
 
 SYMBOLS = ["<pad>", "<bos>", "<eos>", "<sp>", "<unk>",
            ",", ".", "?", "!", ";", ":", '"', "'", "(", ")", "—", "…",
@@ -270,6 +272,60 @@ class TinyAva:
         self.voice = VOICES.index(voice) if voice in VOICES else 2
         self.speed = float(speed)
         self.g2p_cache = {}
+        self.fixed_bases = set(DEFAULT_FIXED)   # words that must sound the same everywhere
+        self.fixed = {}                          # written word -> stem (repr1), from the word read alone
+        self.manual = {}                         # written word -> stem (repr1), from pronunciations.tsv
+        self.fixed_hits = 0
+
+    def add_fixed(self, words):
+        """Terms (from the glossary) that the G2P model reads differently in different sentences."""
+        for w in words:
+            w = normalize(w)
+            if len(w) >= 3 and re.fullmatch(f"[{FA}\u200c]+", w):
+                self.fixed_bases.add(w)
+
+    def load_pronunciations(self, path):
+        """word<TAB>pronunciation lines, pronunciation in the G2P alphabet (e.g. پروتکل\tporotokol)."""
+        if not path.exists():
+            return 0
+        n = 0
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if "\t" in line and not line.startswith("#"):
+                w, ph = line.split("\t", 1)
+                if w.strip() and ph.strip():
+                    self.manual[normalize(w.strip())] = ph.strip()
+                    n += 1
+        return n
+
+    def _base(self, word):
+        return re.sub("\u200c?(هایی|های|ها|ای|ی)$", "", word)
+
+    def _fixed_stem(self, word):
+        if word in self.manual:
+            return self.manual[word]
+        if self._base(word) not in self.fixed_bases and word not in self.fixed_bases:
+            return None
+        if word not in self.fixed:
+            alone = self.fa_g2p(word).split()
+            self.fixed[word] = re.sub(r"-(ye|e)$", "", alone[0]) if len(alone) == 1 else None
+        return self.fixed[word]
+
+    def fa_words(self, span):
+        """G2P for a Persian span, then the fixed terms get the pronunciation they have when read alone
+        (the model sometimes reads «پروتکل» as porotokol and sometimes as porotakel). Ezafe from the
+        sentence is kept."""
+        out = self.fa_g2p(span).split()
+        words = span.split()
+        if len(out) == len(words):
+            for k, (w, o) in enumerate(zip(words, out)):
+                stem = self._fixed_stem(w)
+                if stem:
+                    ez = re.search(r"-(ye|e)$", o)
+                    new = stem + (ez.group(0) if ez else "")
+                    if new != o:
+                        out[k] = new
+                        self.fixed_hits += 1
+        return repr1_words(" ".join(out))
 
     # Persian G2P (ByT5 tiny, greedy)
     def fa_g2p(self, clause, max_len=256):
@@ -333,7 +389,7 @@ class TinyAva:
                     stress.append(0)
                 continue
             for lang, span in lang_spans(val):
-                words = repr1_words(self.fa_g2p(span)) if lang == "fa" else self.en_words(span)
+                words = self.fa_words(span) if lang == "fa" else self.en_words(span)
                 for w in words:
                     if syms[-1] in PHONES or syms[-1] == UNK:
                         syms.append(SP)

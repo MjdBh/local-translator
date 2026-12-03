@@ -5,11 +5,13 @@ headings repaired). One MP3 per chapter in books/<book>/07_audio/, plus one M4B 
 chapter mark for every chapter. A chapter that already has its MP3 is skipped (use --force to redo).
 """
 import json
+import os
 import subprocess
 import time
 from pathlib import Path
 
 from .agents.typesetter import fa_num, load_chapters
+from .config import ROOT
 from .tts import SAMPLE_RATE, TinyAva, silence, write_wav
 
 ORD_WORDS = ["", "یک", "دو", "سه", "چهار", "پنج", "شش", "هفت", "هشت", "نه", "ده", "یازده", "دوازده"]
@@ -47,10 +49,26 @@ def _ffmpeg(*args):
 def run(book, force=False, only=None, voice="mana", speed=1.0, **_):
     out = book.root / "07_audio"
     out.mkdir(exist_ok=True)
+    lock = out / ".audio.lock"
+    if lock.exists() and time.time() - lock.stat().st_mtime < 6 * 3600:
+        raise SystemExit(f"Another audio run is working on this book ({lock}). Wait for it, or delete the lock file.")
+    lock.write_text(str(os.getpid()))
+    try:
+        _run(book, out, force, only, voice, speed)
+    finally:
+        lock.unlink(missing_ok=True)
+
+
+def _run(book, out, force, only, voice, speed):
     chapters = load_chapters(book, only)
     meta = book.meta()
     title = meta.get("title_fa") or meta["title"]
     tts = TinyAva(voice=voice, speed=speed)
+    tts.add_fixed(w for g in book.glossary() for w in g["fa"].split())
+    n_manual = tts.load_pronunciations(ROOT / "data" / "pronunciations.tsv") + \
+        tts.load_pronunciations(book.root / "pronunciations.tsv")
+    if n_manual:
+        print(f"  audio: {n_manual} pronunciations from pronunciations.tsv")
     done = []
     total_chars = sum(len(t) for ch in chapters for t, _ in chapter_script(ch))
     seen, start = 0, time.time()
@@ -76,13 +94,16 @@ def run(book, force=False, only=None, voice="mana", speed=1.0, **_):
                       f"ETA {int(eta // 60)}m{int(eta % 60):02d}s   ", end="", flush=True)
         import numpy as np
         wave = np.concatenate(waves)
-        wav = out / f"{ch['id']}.wav"
+        wav = out / f".{ch['id']}.{os.getpid()}.wav"
         write_wav(wav, wave)
+        part = mp3.with_suffix(".part.mp3")
         _ffmpeg("-i", str(wav), "-ac", "1", "-b:a", "64k",
                 "-metadata", f"title={ch['title']}", "-metadata", f"album={title}",
-                "-metadata", f"track={n}/{len(chapters)}", str(mp3))
+                "-metadata", f"track={n}/{len(chapters)}", str(part))
+        part.rename(mp3)  # only a finished chapter gets its real name
         wav.unlink()
-        print(f"\r  audio: {ch['id']} done, {len(wave) / SAMPLE_RATE / 60:.1f} min -> {mp3.name}" + " " * 30)
+        print(f"\r  audio: {ch['id']} done, {len(wave) / SAMPLE_RATE / 60:.1f} min -> {mp3.name}"
+              f" ({tts.fixed_hits} fixed pronunciations so far)" + " " * 20)
         done.append((ch, mp3))
     # one audiobook file with chapter marks
     if done:
