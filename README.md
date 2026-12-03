@@ -49,6 +49,14 @@ Ideas come from [persianskills](https://github.com/a-ahandani/persianskills) (MI
 
 The editor returns only small replacements (`old` -> `new`) instead of rewriting every paragraph, because writing text is the slow part (about 11 tokens/s on the dense gemma4:31b I first used). A replacement that does not match the text is listed in the report instead of costing another call. Windows run `parallel` at a time. The edit model is `models.editor` (default `gemma4:26b`, a mixture-of-experts model with about 4B active parameters per token; install with `ollama pull gemma4:26b`).
 
+## Polish (stage 5)
+
+The editor only fixes what the model notices, so many rule breaks survived (for example 296 em dashes, 220 «به عنوان», 124 «توسط» in Protocols). Polish finds every break by code (`bookfa/style_fix.py`), sends only those paragraphs to the model with the exact phrases to fix, and applies the small replacements. A replacement is rejected if it does not touch a flagged phrase, changes a number, or removes or adds too many words. Any em dash left is then fixed by code. It works on the current `04_edit` files, so hand edits stay; the old files are kept in `04_edit/before_polish/`. Report: `04_edit/polish_report.md`.
+
+```sh
+./book run mybook --from polish      # polish, then a new PDF
+```
+
 ## Structure (Reader)
 
 The Reader reads the font size and weight of every line in the PDF (`bookfa/headings.py`). Lines larger than the body text, or whole bold lines, are headings. Lines of one heading that the PDF wrapped are joined. Sizes, largest first, give levels: chapter (from the PDF bookmarks), section (`##`), sub-section (`###`). Short bold ALL-CAPS lines such as "SLEEP PROTOCOL" or lines ending in ":" are labels, printed as small lines above a title. The result is saved in `01_extract/headings.json`.
@@ -67,6 +75,29 @@ A book that was extracted before this change keeps its paragraph files (so trans
 - `qa_report.json`: fonts embedded, trim size, chapters on odd pages, clean blank pages, contents numbers = real pages, no heading alone at the bottom of a page, page count, no Arabic ي/ك, no Latin digits in Persian text, text unchanged. Any error stops the build.
 - `review.json` (nothing is changed): nested or dense parentheses, long asides, repeated English terms in parentheses, short lists, mixed list punctuation, long headings, level jumps, unclear half-spaces.
 - Test one part: `./book stage typeset mybook --only 03,04`.
+
+## Book style (from a professional Persian book)
+
+- Header: page number at the outer edge, a bar, then the book title (even pages) or the chapter title (odd pages). No footer. Blank pages stay empty.
+- Chapter opener: «فصل ۱» in digits, title right-aligned, a thin rule, text starts on the same page.
+- Boxes: labels such as WHAT TO DO, KEY POINT, CAUTION open a shaded box (when the section is up to `box_max_chars`). Labels such as HOW IT WORKS and COMMON QUESTIONS become a dark band. Lists: `typeset.box_labels`, `typeset.band_labels`.
+- Bold lead-ins: a short phrase before «:» is bold; questions under COMMON QUESTIONS are bold.
+- Pictures: taken from the source PDF (`01_extract/images/`), placed before the paragraph that follows them, in a thin frame; a short line right under the picture becomes the bold caption. Covers, full-page art, icons and repeated ornaments are skipped.
+- Lists: «۱-» and «-» marks.
+
+## Always cleaned (every book)
+
+- Endnote numbers glued into the text ("…عملکرد ما.۱۲ ما…") are removed: the Reader drops them from the English before translation, and the typesetter removes them from older translations (it uses the English to know which numbers are notes; real numbers like ۲۴.۵ or CO2 stay).
+- Spaced en dashes used as sentence dashes ( – ) are fixed like em dashes; ranges such as ۱۰–۲۰ stay.
+- Headings the PDF split over two lines: the Reader joins them before translation. For an older translation, polish translates the whole title once (`04_edit/heading_fixes.json`) and the typesetter uses it.
+
+## Audio book (tiny-ava)
+
+```sh
+./book audio mybook                 # voice mana (studio human); --voice parisa, --speed 1.1, --only 04,05
+```
+
+Persian speech, fully offline on the CPU, with [tiny-ava](https://github.com/mallahyari/tiny-ava) v2 (the browser worker is ported to Python in `bookfa/tts.py`). It reads the same cleaned text as the PDF; numbers are said as Persian words (۲۴.۵ -> بیست و چهار ممیز پنج, ۱۰٪ -> ده درصد). Output in `07_audio/`: one MP3 per chapter and one `.m4b` audiobook with chapter marks. The models (46 MB) are downloaded once to `models/tiny-ava/`. Speed here: about 40 minutes of audio per minute of work. Terms such as «پروتکل» and the glossary words always use the pronunciation they get when read alone (the model sometimes reads «پروتکل» as porotakel inside a sentence). To set a pronunciation yourself, add `word<TAB>pronunciation` to `data/pronunciations.tsv` (all books) or `books/<book>/pronunciations.tsv`. Only one audio run per book at a time (lock file); a chapter's MP3 appears only when it is complete. Credit: "Powered by tiny-ava (Mehdi Allahyari / OncillaAI)" — model weights CC BY 4.0.
 
 ## Rules for hand edits
 

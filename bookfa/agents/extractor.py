@@ -169,6 +169,9 @@ def run(book, force=False, **_):
         if end <= start:
             continue
         paras = to_paragraphs("\n".join(pages[start:end]), hindex)
+        if CONFIG.get("strip_note_numbers", True):  # "...performance.1 We" -> "...performance. We"
+            from ..notes import strip_en
+            paras = [p if p.startswith("#") else strip_en(p) for p in paras]
         if not paras:
             continue
         cid = f"{len(chapters):02d}"

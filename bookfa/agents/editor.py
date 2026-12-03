@@ -164,7 +164,13 @@ def _window(model, s, e, f, glossary, style, cache, save, bt_every, win):
             + "\n\n".join(f"[{s + k + 1}] EN: {a}\n[{s + k + 1}] FA: {b}" for k, (a, b) in enumerate(zip(e, f))))
     key = sha(model + system + user)
     cached = key in cache
-    data = cache[key] if cached else (ask_json(model, system, user) or {})
+    if cached:
+        data = cache[key]
+    else:
+        try:
+            data = ask_json(model, system, user, max_tokens=2500) or {}
+        except Exception as ex:  # a stuck or failed call: keep the draft for this window
+            data = {"_error": str(ex)[:120]}
     notes, issues, new = [], [], list(f)
     edits = data.get("edits")
     if not isinstance(edits, list):
