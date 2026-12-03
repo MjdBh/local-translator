@@ -91,6 +91,14 @@ A book that was extracted before this change keeps its paragraph files (so trans
 - Spaced en dashes used as sentence dashes ( – ) are fixed like em dashes; ranges such as ۱۰–۲۰ stay.
 - Headings the PDF split over two lines: the Reader joins them before translation. For an older translation, polish translates the whole title once (`04_edit/heading_fixes.json`) and the typesetter uses it.
 
+## Audio book (tiny-ava)
+
+```sh
+./book audio mybook                 # voice mana (studio human); --voice parisa, --speed 1.1, --only 04,05
+```
+
+Persian speech, fully offline on the CPU, with [tiny-ava](https://github.com/mallahyari/tiny-ava) v2 (the browser worker is ported to Python in `bookfa/tts.py`). It reads the same cleaned text as the PDF; numbers are said as Persian words (۲۴.۵ -> بیست و چهار ممیز پنج, ۱۰٪ -> ده درصد). Output in `07_audio/`: one MP3 per chapter and one `.m4b` audiobook with chapter marks. The models (46 MB) are downloaded once to `models/tiny-ava/`. Speed here: about 40 minutes of audio per minute of work. Credit: "Powered by tiny-ava (Mehdi Allahyari / OncillaAI)" — model weights CC BY 4.0.
+
 ## Rules for hand edits
 
 - One paragraph per block, blank line between blocks. `NN.fa.md` must keep the same number of paragraphs as `NN.en.md`.

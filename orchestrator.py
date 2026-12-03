@@ -8,6 +8,7 @@
   ./book stage translate mybook --only 03 --force
   ./book status mybook
   ./book lint mybook                       # Persian style flags (linter) -> lint.md
+  ./book audio mybook                      # audio book (tiny-ava, offline)
   ./book check
 """
 import argparse
@@ -202,6 +203,12 @@ def main():
     sp.add_argument("--watch", action="store_true", help="refresh every 3 s (Ctrl-C to stop)")
     sub.add_parser("check")
     sub.add_parser("lint").add_argument("target")
+    ap_audio = sub.add_parser("audio", help="audio book with tiny-ava (MP3 per chapter + M4B)")
+    ap_audio.add_argument("target")
+    ap_audio.add_argument("--voice", default="mana", choices=["mana", "parisa"])
+    ap_audio.add_argument("--speed", type=float, default=1.0)
+    ap_audio.add_argument("--only", type=lambda s: s.split(","))
+    ap_audio.add_argument("--force", action="store_true")
     a = ap.parse_args()
 
     if a.cmd == "check":
@@ -217,6 +224,9 @@ def main():
     elif a.cmd == "stage":
         book = resolve(a.target)
         run_stage(book, a.stage, load_state(book), force=a.force, only=a.only)
+    elif a.cmd == "audio":
+        from bookfa import audiobook
+        audiobook.run(resolve(a.target), force=a.force, only=a.only, voice=a.voice, speed=a.speed)
     elif a.cmd == "lint":
         cmd_lint(resolve(a.target))
     elif a.cmd == "status":
